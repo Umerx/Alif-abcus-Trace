@@ -91,6 +91,81 @@ export function aspectRatioToNumber(aspect: CanvasAspectRatio | CanvasAspectMode
   }
 }
 
+export const HANDWRITING_BASELINES = [0.2, 0.5, 0.72, 0.85] as const;
+
+export interface GuideTextLayout {
+  fontSize: number;
+  fontString: string;
+  centerX: number;
+  centerY: number;
+  direction: 'rtl' | 'ltr';
+}
+
+/**
+ * Single source of truth for sizing and placing the background ghost glyph/word
+ * across both Parent Trace Studio and Child Tracing Mode so authored strokes
+ * never drift visually between modes or screen sizes.
+ */
+export function resolveGuideTextLayout(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    text: string;
+    isUrdu: boolean;
+    width: number;
+    height: number;
+    fontFamily: string;
+    guideScale?: number;
+  }
+): GuideTextLayout {
+  const { text, isUrdu, width, height, fontFamily } = params;
+  const scale = params.guideScale && params.guideScale > 0 ? params.guideScale : 1.0;
+  const unit = Math.min(width, height);
+  const len = Array.from((text ?? '').trim()).length;
+
+  const baseSize = isUrdu
+    ? len > 6
+      ? unit * 0.28
+      : len > 4
+      ? unit * 0.31
+      : len > 2
+      ? unit * 0.35
+      : len === 2
+      ? unit * 0.39
+      : unit * 0.45
+    : len > 7
+    ? unit * 0.29
+    : len > 4
+    ? unit * 0.33
+    : len > 2
+    ? unit * 0.38
+    : len === 2
+    ? unit * 0.44
+    : unit * 0.56;
+
+  const fontWeight = isUrdu ? '400' : '700';
+  let fontSize = Math.max(12, Math.round(baseSize * scale));
+  let fontString = `${fontWeight} ${fontSize}px ${fontFamily}`;
+
+  ctx.save();
+  ctx.font = fontString;
+  const measured = ctx.measureText(text).width;
+  ctx.restore();
+
+  const maxAllowWidth = width * 0.84;
+  if (measured > maxAllowWidth && measured > 0) {
+    fontSize = Math.max(12, Math.floor(fontSize * (maxAllowWidth / measured)));
+    fontString = `${fontWeight} ${fontSize}px ${fontFamily}`;
+  }
+
+  return {
+    fontSize,
+    fontString,
+    centerX: width / 2,
+    centerY: isUrdu ? height * 0.5 : height * 0.52,
+    direction: isUrdu ? 'rtl' : 'ltr',
+  };
+}
+
 export function getStrokeVisualMetrics(
   width: number,
   height: number,
@@ -102,56 +177,56 @@ export function getStrokeVisualMetrics(
     typeof strokeWidthRatioOverride === 'number' && strokeWidthRatioOverride > 0
       ? clamp(strokeWidthRatioOverride / 0.052, 0.72, 1.55)
       : 1;
-  const s = (v: number) => v * overrideScale;
+  const s = (ratio: number, minPx = 2) => Math.max(minPx, base * ratio * overrideScale);
 
   if (preset === 'thin') {
     return {
-      runwayOuterWidth: s(Math.min(34, Math.max(16, base * 0.056))),
-      runwayInnerWidth: s(Math.min(25, Math.max(11, base * 0.04))),
-      completedInkWidth: s(Math.min(20, Math.max(10, base * 0.032))),
-      corridorInkWidth: s(Math.min(16, Math.max(8, base * 0.025))),
-      freehandInkWidth: s(Math.min(16, Math.max(8, base * 0.026))),
-      dashedGuideWidth: 2.0,
-      demoRibbonWidth: s(Math.min(16, Math.max(9, base * 0.026))),
-      puckRadius: Math.min(19, Math.max(14, base * 0.034)),
-      dotRadius: Math.min(20, Math.max(14, base * 0.033)),
-      completedDotRadius: Math.min(16, Math.max(10, base * 0.026)),
-      upcomingDotRadius: Math.min(13, Math.max(8, base * 0.021)),
-      authorStrokeWidth: s(Math.min(7, Math.max(4.5, base * 0.011))),
-      vertexDotRadius: 3.5,
+      runwayOuterWidth: s(0.056, 4),
+      runwayInnerWidth: s(0.04, 3),
+      completedInkWidth: s(0.032, 2.5),
+      corridorInkWidth: s(0.025, 2),
+      freehandInkWidth: s(0.026, 2),
+      dashedGuideWidth: Math.max(1.5, base * 0.0034),
+      demoRibbonWidth: s(0.026, 2),
+      puckRadius: Math.max(6, base * 0.034),
+      dotRadius: Math.max(5, base * 0.033),
+      completedDotRadius: Math.max(4, base * 0.026),
+      upcomingDotRadius: Math.max(3.5, base * 0.021),
+      authorStrokeWidth: s(0.011, 2),
+      vertexDotRadius: Math.max(2.5, base * 0.006),
     };
   }
   if (preset === 'bold') {
     return {
-      runwayOuterWidth: s(Math.min(58, Math.max(26, base * 0.094))),
-      runwayInnerWidth: s(Math.min(44, Math.max(19, base * 0.07))),
-      completedInkWidth: s(Math.min(36, Math.max(16, base * 0.058))),
-      corridorInkWidth: s(Math.min(28, Math.max(13, base * 0.046))),
-      freehandInkWidth: s(Math.min(28, Math.max(13, base * 0.046))),
-      dashedGuideWidth: 2.8,
-      demoRibbonWidth: s(Math.min(28, Math.max(14, base * 0.044))),
-      puckRadius: Math.min(25, Math.max(18, base * 0.048)),
-      dotRadius: Math.min(28, Math.max(18, base * 0.044)),
-      completedDotRadius: Math.min(23, Math.max(14, base * 0.036)),
-      upcomingDotRadius: Math.min(18, Math.max(11, base * 0.028)),
-      authorStrokeWidth: s(Math.min(11, Math.max(7, base * 0.018))),
-      vertexDotRadius: 4.5,
+      runwayOuterWidth: s(0.094, 5),
+      runwayInnerWidth: s(0.07, 4),
+      completedInkWidth: s(0.058, 3.5),
+      corridorInkWidth: s(0.046, 3),
+      freehandInkWidth: s(0.046, 3),
+      dashedGuideWidth: Math.max(1.8, base * 0.0046),
+      demoRibbonWidth: s(0.044, 3),
+      puckRadius: Math.max(7, base * 0.048),
+      dotRadius: Math.max(6, base * 0.044),
+      completedDotRadius: Math.max(5, base * 0.036),
+      upcomingDotRadius: Math.max(4, base * 0.028),
+      authorStrokeWidth: s(0.018, 2.5),
+      vertexDotRadius: Math.max(3, base * 0.0075),
     };
   }
   return {
-    runwayOuterWidth: s(Math.min(46, Math.max(21, base * 0.074))),
-    runwayInnerWidth: s(Math.min(34, Math.max(15, base * 0.054))),
-    completedInkWidth: s(Math.min(28, Math.max(13, base * 0.044))),
-    corridorInkWidth: s(Math.min(22, Math.max(10, base * 0.035))),
-    freehandInkWidth: s(Math.min(22, Math.max(10, base * 0.035))),
-    dashedGuideWidth: 2.4,
-    demoRibbonWidth: s(Math.min(22, Math.max(11, base * 0.034))),
-    puckRadius: Math.min(22, Math.max(16, base * 0.042)),
-    dotRadius: Math.min(24, Math.max(16, base * 0.038)),
-    completedDotRadius: Math.min(19, Math.max(12, base * 0.031)),
-    upcomingDotRadius: Math.min(15, Math.max(9.5, base * 0.024)),
-    authorStrokeWidth: s(Math.min(8.5, Math.max(5.5, base * 0.014))),
-    vertexDotRadius: 4.0,
+    runwayOuterWidth: s(0.074, 4.5),
+    runwayInnerWidth: s(0.054, 3.5),
+    completedInkWidth: s(0.044, 3),
+    corridorInkWidth: s(0.035, 2.5),
+    freehandInkWidth: s(0.035, 2.5),
+    dashedGuideWidth: Math.max(1.5, base * 0.004),
+    demoRibbonWidth: s(0.034, 2.5),
+    puckRadius: Math.max(6.5, base * 0.042),
+    dotRadius: Math.max(5.5, base * 0.038),
+    completedDotRadius: Math.max(4.5, base * 0.031),
+    upcomingDotRadius: Math.max(4, base * 0.024),
+    authorStrokeWidth: s(0.014, 2),
+    vertexDotRadius: Math.max(2.75, base * 0.0068),
   };
 }
 
@@ -546,7 +621,7 @@ export interface SnapGuideResult {
   snapY?: number;
 }
 
-const HORIZONTAL_GUIDES = [0.2, 0.5, 0.72, 0.85];
+const HORIZONTAL_GUIDES: readonly number[] = HANDWRITING_BASELINES;
 const VERTICAL_GUIDES = [0.5];
 
 export function snapPointToGuides(

@@ -5,6 +5,7 @@ import {
   TraceStroke,
 } from '../types/curriculum';
 import { MULTI_WORD_SEEDS } from './multiWordSeeds';
+import { buildUrduAlphabetStatement } from './urduPhonics';
 
 export const SEED_VERSION = 3;
 
@@ -1146,7 +1147,7 @@ URDU_ALPHA_SEEDS.forEach((entry, idx) => {
     label: entry.word,
     bilingualGloss: entry.englishGloss,
     transliteration: entry.transliteration,
-    phonicsPrompt: `${entry.symbol}، ${entry.word}`,
+    phonicsPrompt: buildUrduAlphabetStatement(entry.symbol, entry.word),
     visualKey: entry.visualKey,
     audioAssetPath: `assets/audio/ur/alpha_${entry.idKey}.mp3`,
     fontFamilyOverride: "'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif",

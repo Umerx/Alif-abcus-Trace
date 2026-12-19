@@ -2,12 +2,17 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowRight, BookOpen, Hash, PenTool } from 'lucide-react';
 import {
+  AnimationStyleId,
   ChildView,
   DisplayLanguageMode,
   KidTemplateId,
   LearningItem,
   TracePath,
 } from '../types/curriculum';
+import {
+  getCardEnterTransition,
+  getInteractiveMotionProps,
+} from '../services/animationPresets';
 
 import HERO_IMG from '../assets/images/montessori_hero_desk_1796412172431.jpg';
 import ALPHA_IMG from '../assets/images/montessori_alphabet_blocks_1796412172569.jpg';
@@ -17,6 +22,7 @@ import COUNT_IMG from '../assets/images/montessori_counting_beads_1796412173982.
 interface Props {
   languageMode: DisplayLanguageMode;
   kidTemplate: KidTemplateId;
+  animationStyle?: AnimationStyleId;
   items: LearningItem[];
   traces: TracePath[];
   onNavigate: (view: ChildView) => void;
@@ -39,9 +45,11 @@ interface ActivityTile {
 export const HomeDesk: React.FC<Props> = ({
   languageMode,
   kidTemplate,
+  animationStyle = 'gentle',
   onNavigate,
 }) => {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const interactiveProps = getInteractiveMotionProps(animationStyle);
 
   const isUrduPrimary = languageMode === 'ur';
   const isBilingual = languageMode === 'bilingual';
@@ -102,14 +110,15 @@ export const HomeDesk: React.FC<Props> = ({
             <motion.button
               key={act.view}
               type="button"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, delay: idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
-              whileTap={{ scale: 0.96 }}
+              initial={animationStyle === 'calm' ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={getCardEnterTransition(animationStyle, idx)}
+              whileHover={interactiveProps.whileHover}
+              whileTap={interactiveProps.whileTap}
               onClick={() => onNavigate(act.view)}
               className="wood-block min-h-[190px] sm:min-h-[290px] rounded-3xl p-6 flex flex-col items-center justify-center gap-4 text-center cursor-pointer hover:border-[var(--accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent-guide)]"
             >
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-[var(--surface-wood)] border border-[var(--border-subtle)] flex flex-col items-center justify-center gap-1">
+              <div className="lively-float-cue w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-[var(--surface-wood)] border border-[var(--border-subtle)] flex flex-col items-center justify-center gap-1">
                 <span className={act.accentClass}>{act.icon}</span>
                 <span
                   className={
@@ -199,10 +208,15 @@ export const HomeDesk: React.FC<Props> = ({
               <motion.button
                 key={act.view}
                 type="button"
-                initial={{ opacity: 0, x: isUrduPrimary ? -10 : 10 }}
+                initial={
+                  animationStyle === 'calm'
+                    ? { opacity: 0 }
+                    : { opacity: 0, x: isUrduPrimary ? -12 : 12 }
+                }
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.22, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
-                whileTap={{ scale: 0.98 }}
+                transition={getCardEnterTransition(animationStyle, idx)}
+                whileHover={interactiveProps.whileHover}
+                whileTap={interactiveProps.whileTap}
                 onClick={() => onNavigate(act.view)}
                 className="wood-block w-full rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-4 text-start cursor-pointer hover:border-[var(--accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-guide)]"
               >
@@ -281,11 +295,15 @@ export const HomeDesk: React.FC<Props> = ({
           <motion.button
             key={act.view}
             type="button"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: idx * 0.06, ease: [0.16, 1, 0.3, 1] }}
-            whileHover={{ y: -2 }}
-            whileTap={{ scale: 0.98 }}
+            initial={
+              animationStyle === 'calm'
+                ? { opacity: 0 }
+                : { opacity: 0, y: 14, scale: 0.97 }
+            }
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={getCardEnterTransition(animationStyle, idx)}
+            whileHover={interactiveProps.whileHover}
+            whileTap={interactiveProps.whileTap}
             onClick={() => onNavigate(act.view)}
             className="wood-block group text-start rounded-3xl overflow-hidden flex flex-col cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-guide)]"
           >

@@ -194,6 +194,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tracingStage: 'track',
   strokeWidthPreset: 'medium',
   kidTemplate: 'tiles',
+  animationStyle: 'gentle',
   controlsLocked: false,
   hasCompletedLauncher: false,
   seedVersion: 3,

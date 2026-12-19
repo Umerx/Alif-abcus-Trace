@@ -142,18 +142,21 @@ export const MontessoriIllustration: React.FC<Props> = ({
 
   const hasCustomScene = (interactive || triggerNonce > 0) && CUSTOM_ANIMATED_KEYS.has(visualKey);
   const behavior = getMotionBehavior(visualKey);
+  const animStyle =
+    typeof document !== 'undefined' ? document.documentElement.dataset.animation : 'gentle';
+  const amp = animStyle === 'lively' ? 1.35 : animStyle === 'playful' ? 1.18 : 1;
   const activeAnim = isActive
     ? behavior === 'bounce'
-      ? { y: [0, -10, 0, -5, 0], scale: [1, 1.06, 1] }
+      ? { y: [0, -10 * amp, 0, -5 * amp, 0], scale: [1, 1 + 0.06 * amp, 1] }
       : behavior === 'wiggle'
-      ? { rotate: [0, -6, 6, -3, 0], scale: [1, 1.04, 1] }
+      ? { rotate: [0, -6 * amp, 6 * amp, -3 * amp, 0], scale: [1, 1 + 0.04 * amp, 1] }
       : behavior === 'float'
-      ? { y: [0, -8, -2, -6, 0] }
+      ? { y: [0, -8 * amp, -2 * amp, -6 * amp, 0] }
       : behavior === 'shine'
-      ? { scale: [1, 1.12, 1], rotate: [0, 8, 0] }
+      ? { scale: [1, 1 + 0.12 * amp, 1], rotate: [0, 8 * amp, 0] }
       : behavior === 'bloom'
-      ? { scale: [0.92, 1.1, 1] }
-      : { x: [0, -5, 5, 0] }
+      ? { scale: [0.92, 1 + 0.1 * amp, 1] }
+      : { x: [0, -5 * amp, 5 * amp, 0] }
     : { y: 0, x: 0, rotate: 0, scale: 1 };
 
   return (
@@ -166,7 +169,11 @@ export const MontessoriIllustration: React.FC<Props> = ({
       aria-label={label}
       onClick={handleTap}
       animate={hasCustomScene ? undefined : activeAnim}
-      transition={{ duration: 0.72, ease: 'easeInOut' }}
+      transition={
+        animStyle === 'playful' || animStyle === 'lively'
+          ? { duration: 0.78, ease: [0.22, 1, 0.36, 1] }
+          : { duration: 0.72, ease: 'easeInOut' }
+      }
       className={`${className} ${
         interactive || onInteract
           ? showActionHint

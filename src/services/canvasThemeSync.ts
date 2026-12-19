@@ -5,11 +5,13 @@ export interface ThemeOptionMeta {
   label: string;
   shortLabel: string;
   description: string;
+  category: 'classic' | 'vibrant';
   swatches: {
     paper: string;
     wood: string;
     ink: string;
     accent: string;
+    secondary: string;
   };
 }
 
@@ -19,23 +21,13 @@ export const THEME_OPTIONS: ThemeOptionMeta[] = [
     label: 'Montessori Wood',
     shortLabel: 'Wood',
     description: 'Warm cotton paper, birch trays, and cedar accents.',
+    category: 'classic',
     swatches: {
       paper: '#FDF8EE',
       wood: '#EFE9DC',
       ink: '#2B241D',
       accent: '#C86D3B',
-    },
-  },
-  {
-    id: 'low-glare-night',
-    label: 'Low-Glare Night',
-    shortLabel: 'Night',
-    description: 'Soft charcoal slate for calm evening practice.',
-    swatches: {
-      paper: '#1C2128',
-      wood: '#282F38',
-      ink: '#F0ECE3',
-      accent: '#D98A5C',
+      secondary: '#3E7B5E',
     },
   },
   {
@@ -43,11 +35,27 @@ export const THEME_OPTIONS: ThemeOptionMeta[] = [
     label: 'Meadow Sky',
     shortLabel: 'Meadow',
     description: 'Morning sky-linen sheets with botanical sage trays.',
+    category: 'classic',
     swatches: {
       paper: '#F6FBFD',
       wood: '#E2EEF2',
       ink: '#182C35',
       accent: '#2D805B',
+      secondary: '#266494',
+    },
+  },
+  {
+    id: 'low-glare-night',
+    label: 'Low-Glare Night',
+    shortLabel: 'Night',
+    description: 'Soft charcoal slate for calm evening practice.',
+    category: 'classic',
+    swatches: {
+      paper: '#1C2128',
+      wood: '#282F38',
+      ink: '#F0ECE3',
+      accent: '#D98A5C',
+      secondary: '#5FB689',
     },
   },
   {
@@ -55,11 +63,83 @@ export const THEME_OPTIONS: ThemeOptionMeta[] = [
     label: 'High Contrast',
     shortLabel: 'Contrast',
     description: 'Crisp white sheets with bold ink for maximum clarity.',
+    category: 'classic',
     swatches: {
       paper: '#FFFFFF',
       wood: '#F2F4F7',
       ink: '#000000',
       accent: '#0044CC',
+      secondary: '#006B3C',
+    },
+  },
+  {
+    id: 'sunny-mango',
+    label: 'Mango Sun',
+    shortLabel: 'Mango',
+    description: 'Bright marigold citrus paper with tangerine and leafy green.',
+    category: 'vibrant',
+    swatches: {
+      paper: '#FFFDF5',
+      wood: '#FDECC2',
+      ink: '#3A2309',
+      accent: '#E05800',
+      secondary: '#178A4E',
+    },
+  },
+  {
+    id: 'berry-blossom',
+    label: 'Berry Pop',
+    shortLabel: 'Berry',
+    description: 'Joyful raspberry blossom cards with royal violet and mint.',
+    category: 'vibrant',
+    swatches: {
+      paper: '#FFF9FC',
+      wood: '#FCE1EE',
+      ink: '#361326',
+      accent: '#D42868',
+      secondary: '#6B3AE8',
+    },
+  },
+  {
+    id: 'ocean-reef',
+    label: 'Ocean Reef',
+    shortLabel: 'Ocean',
+    description: 'Sunlit seafoam lagoon with coral reef orange and azure.',
+    category: 'vibrant',
+    swatches: {
+      paper: '#F5FDFF',
+      wood: '#D6F1F7',
+      ink: '#0C2B3D',
+      accent: '#E04F26',
+      secondary: '#0077B6',
+    },
+  },
+  {
+    id: 'emerald-jungle',
+    label: 'Jungle Pop',
+    shortLabel: 'Jungle',
+    description: 'Crisp pistachio mint trays with tropical emerald and gold.',
+    category: 'vibrant',
+    swatches: {
+      paper: '#F7FFF8',
+      wood: '#D9F5DF',
+      ink: '#122E1A',
+      accent: '#158844',
+      secondary: '#D97706',
+    },
+  },
+  {
+    id: 'aurora-arcade',
+    label: 'Starlight Neon',
+    shortLabel: 'Aurora',
+    description: 'Deep cosmic indigo night glowing with electric coral and cyan.',
+    category: 'vibrant',
+    swatches: {
+      paper: '#171535',
+      wood: '#231F4E',
+      ink: '#F6F4FF',
+      accent: '#FF4785',
+      secondary: '#00C2A8',
     },
   },
 ];

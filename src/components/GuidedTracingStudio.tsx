@@ -37,9 +37,11 @@ import {
   distance,
   getStrokeFinishThreshold,
   getStrokeVisualMetrics,
+  HANDWRITING_BASELINES,
   normalizePoint,
   projectForwardOnArcTable,
   resolveCanvasAspect,
+  resolveGuideTextLayout,
   sampleArcTableAt,
   sliceArcTable,
   StrokeArcTable,
@@ -344,12 +346,8 @@ export const GuidedTracingStudio: React.FC<Props> = ({
     currentTrace
   );
   const cameraViewport = useMemo<CameraViewport>(
-    () => ({
-      zoom: clamp(currentTrace?.previewZoom ?? 1, 0.5, 6.0),
-      panX: currentTrace?.previewPan?.x ?? 0,
-      panY: currentTrace?.previewPan?.y ?? 0,
-    }),
-    [currentTrace?.previewZoom, currentTrace?.previewPan?.x, currentTrace?.previewPan?.y]
+    () => ({ zoom: 1, panX: 0, panY: 0 }),
+    []
   );
   const effectiveHitTolerance = currentTrace?.hitTolerance ?? 0.155;
 
@@ -509,9 +507,12 @@ export const GuidedTracingStudio: React.FC<Props> = ({
 
   const spawnSparksAtPoint = useCallback(
     (pt: NormalizedPoint, count: number, spreadSpeed = 0.09) => {
+      const animMode =
+        typeof document !== 'undefined' ? document.documentElement.dataset.animation : 'gentle';
       if (
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        animMode === 'calm' ||
+        (typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       ) {
         return;
       }
@@ -523,9 +524,11 @@ export const GuidedTracingStudio: React.FC<Props> = ({
         palette?.inkCompleted ?? '#3E7B5E',
         palette?.inkActive ?? '#1F4E78',
       ];
-      for (let i = 0; i < count; i++) {
-        const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
-        const speed = spreadSpeed * (0.65 + Math.random() * 0.8);
+      const multiplier = animMode === 'lively' ? 1.8 : animMode === 'playful' ? 1.4 : 1;
+      const scaledCount = Math.max(1, Math.round(count * multiplier));
+      for (let i = 0; i < scaledCount; i++) {
+        const angle = (i / Math.max(1, scaledCount)) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
+        const speed = spreadSpeed * (0.65 + Math.random() * 0.8) * (animMode === 'lively' ? 1.2 : 1);
         sparksRef.current.push({
           nx: pt.x,
           ny: pt.y,
@@ -544,9 +547,12 @@ export const GuidedTracingStudio: React.FC<Props> = ({
   const spawnStrokeSparks = useCallback(
     (table: StrokeArcTable | undefined) => {
       if (!table || table.samples.length === 0) return;
+      const animMode =
+        typeof document !== 'undefined' ? document.documentElement.dataset.animation : 'gentle';
       if (
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        animMode === 'calm' ||
+        (typeof window !== 'undefined' &&
+          window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       ) {
         return;
       }
@@ -570,12 +576,12 @@ export const GuidedTracingStudio: React.FC<Props> = ({
         });
       }
 
-      const count = 10;
+      const count = animMode === 'lively' ? 18 : animMode === 'playful' ? 14 : 10;
       for (let i = 0; i < count; i++) {
         const t = table.isDot ? 0 : i / Math.max(1, count - 1);
         const basePt = table.isDot ? table.samples[0] : sampleArcTableAt(table, t).point;
         const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
-        const speed = 0.08 + Math.random() * 0.12;
+        const speed = (0.08 + Math.random() * 0.12) * (animMode === 'lively' ? 1.25 : 1);
         sparksRef.current.push({
           nx: basePt.x,
           ny: basePt.y,
@@ -781,19 +787,19 @@ export const GuidedTracingStudio: React.FC<Props> = ({
       ctx.scale(vp.zoom, vp.zoom);
       ctx.translate(-(0.5 + vp.panX) * width, -(0.5 + vp.panY) * height);
 
-      // 1. Montessori ruled guide lines
+      // 1. Unified Montessori 4-line ruled baselines (cap, mid, baseline, descender)
       ctx.strokeStyle = palette.canvasGrid;
       ctx.lineWidth = 1;
-      [0.2, 0.5, 0.8].forEach((yRatio, i) => {
+      HANDWRITING_BASELINES.forEach((yRatio, i) => {
         ctx.beginPath();
         ctx.setLineDash(i === 1 ? [6, 6] : []);
-        ctx.moveTo(20, height * yRatio);
-        ctx.lineTo(width - 20, height * yRatio);
+        ctx.moveTo(12, height * yRatio);
+        ctx.lineTo(width - 12, height * yRatio);
         ctx.stroke();
       });
       ctx.setLineDash([]);
 
-      // 2. Background Character / Word Guide (aspect-safe for both square and wide boards)
+      // 2. Unified Background Character / Word Guide (exact match with Trace Studio)
       if (item) {
         const text = trace?.guideText ?? item.symbol;
         const scale = trace?.guideScale ?? 1.0;
@@ -805,44 +811,24 @@ export const GuidedTracingStudio: React.FC<Props> = ({
             ? "'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif"
             : 'Outfit, sans-serif');
 
-        const shortest = Math.min(width, height);
-        let baseSize = shortest * 0.58;
-        if (isUrduItem) {
-          const widthFit =
-            text.length >= 6
-              ? width * 0.24
-              : text.length >= 4
-              ? width * 0.31
-              : text.length > 1
-              ? width * 0.4
-              : shortest * 0.56;
-          baseSize = Math.min(height * 0.6, widthFit);
-        } else {
-          const widthFit =
-            text.length >= 8
-              ? width * 0.14
-              : text.length >= 6
-              ? width * 0.18
-              : text.length >= 4
-              ? width * 0.24
-              : text.length === 3
-              ? width * 0.31
-              : text.length === 2
-              ? width * 0.44
-              : shortest * 0.58;
-          baseSize = Math.min(height * 0.62, widthFit);
-        }
-
-        const fontSize = Math.round(baseSize * scale * (isUrduItem ? 0.88 : 1));
+        const layout = resolveGuideTextLayout(ctx, {
+          text,
+          isUrdu: isUrduItem,
+          width,
+          height,
+          fontFamily,
+          guideScale: scale,
+        });
         const adjustedOpacity =
           stage === 'track' ? Math.max(0.14, opacityVal * 0.72) : opacityVal;
 
         ctx.save();
         ctx.fillStyle = `rgba(${palette.guideTextRgb}, ${adjustedOpacity})`;
-        ctx.font = `${isUrduItem ? '400' : '700'} ${fontSize}px ${fontFamily}`;
+        ctx.font = layout.fontString;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(text, width / 2, isUrduItem ? height * 0.5 : height * 0.52);
+        ctx.direction = layout.direction;
+        ctx.fillText(text, layout.centerX, layout.centerY);
         ctx.restore();
       }
 
@@ -1873,19 +1859,19 @@ export const GuidedTracingStudio: React.FC<Props> = ({
     </div>
   );
 
-  // Adaptive cross-platform canvas framing matching Trace Studio ('1:1', '4:3', '16:9')
+  // True ratio-locked canvas framing capped by vh * aspect so short screens never squash traces
   const standardCanvasFrameClass =
     canvasAspect === '16:9'
-      ? 'relative w-[min(100%,960px)] aspect-[16/9] max-h-[66vh] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
+      ? 'relative w-[min(100%,960px,117.33vh)] aspect-[16/9] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
       : canvasAspect === '4:3'
-      ? 'relative w-[min(100%,860px)] aspect-[4/3] max-h-[66vh] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
+      ? 'relative w-[min(100%,860px,88vh)] aspect-[4/3] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
       : 'relative w-[min(100%,72vh,760px)] aspect-square mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden';
 
   const toddlerCanvasFrameClass =
     canvasAspect === '16:9'
-      ? 'relative w-[min(100%,900px)] aspect-[16/9] max-h-[64vh] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
+      ? 'relative w-[min(100%,900px,113.78vh)] aspect-[16/9] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
       : canvasAspect === '4:3'
-      ? 'relative w-[min(100%,820px)] aspect-[4/3] max-h-[64vh] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
+      ? 'relative w-[min(100%,820px,85.33vh)] aspect-[4/3] mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden'
       : 'relative w-[min(100%,68vh,700px)] aspect-square mx-auto rounded-2xl bg-[var(--canvas-paper)] border border-[var(--border-subtle)] overflow-hidden';
 
   const completionOverlay = (

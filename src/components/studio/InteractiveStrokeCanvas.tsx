@@ -51,6 +51,7 @@ import {
   LearningItem,
   NormalizedPoint,
   TracePath,
+  TraceSaveStatus,
   TraceStroke,
 } from '../../types/curriculum';
 import {
@@ -72,6 +73,7 @@ import {
   flipStrokePointsH,
   flipStrokePointsV,
   getAutoCanvasAspect,
+  HANDWRITING_BASELINES,
   isPointNearStroke,
   joinTwoStrokes,
   MAX_CANVAS_ZOOM,
@@ -80,6 +82,7 @@ import {
   normalizePoint,
   resamplePolyline,
   resolveCanvasAspect,
+  resolveGuideTextLayout,
   reverseStrokePoints,
   sampleStrokeAt,
   SemiArcPreset,
@@ -121,6 +124,7 @@ interface Props {
   copiedStrokeClipboard?: { sourceItemId: string; stroke: TraceStroke } | null;
   guideOpacity: number;
   stageExpanded?: boolean;
+  traceSaveStatus?: TraceSaveStatus;
   onChangeGuideOpacity: (opacity: number) => void;
   onUpdateTrace: (nextTrace: TracePath) => void;
   onCopyStrokeToClipboard?: (sourceItemId: string, stroke: TraceStroke) => void;
@@ -205,6 +209,7 @@ export const InteractiveStrokeCanvas: React.FC<Props> = ({
   copiedStrokeClipboard = null,
   guideOpacity,
   stageExpanded = false,
+  traceSaveStatus,
   onChangeGuideOpacity,
   onUpdateTrace,
   onCopyStrokeToClipboard,
@@ -212,7 +217,7 @@ export const InteractiveStrokeCanvas: React.FC<Props> = ({
   onCloneBaseSeed,
 }) => {
   const [testAsChild, setTestAsChild] = useState(false);
-  const [childUseFitView, setChildUseFitView] = useState(false);
+  const [childUseFitView, setChildUseFitView] = useState(true);
 
   const effectiveStrokeWidth =
     trace.strokeWidth ?? activeProfile.defaultStrokeWidth ?? 0.052;
@@ -1219,12 +1224,12 @@ export const InteractiveStrokeCanvas: React.FC<Props> = ({
           }
         }
 
-        // Handwriting baselines (cap 0.2, mid 0.5, Urdu/Latin baseline 0.72, descender 0.85)
+        // Unified handwriting baselines (cap 0.2, mid 0.5, Urdu/Latin baseline 0.72, descender 0.85)
         ctx.strokeStyle = testAsChild
           ? 'rgba(110, 98, 86, 0.16)'
           : 'rgba(47, 93, 140, 0.24)';
         ctx.lineWidth = 1 / z;
-        [0.2, 0.5, 0.72, 0.85].forEach((ratio, idx) => {
+        HANDWRITING_BASELINES.forEach((ratio, idx) => {
           ctx.beginPath();
           ctx.setLineDash(idx === 1 ? [6 / z, 6 / z] : []);
           ctx.moveTo(12, height * ratio);
@@ -1266,45 +1271,26 @@ export const InteractiveStrokeCanvas: React.FC<Props> = ({
           ? "'Jameel Noori Nastaliq', 'Noto Nastaliq Urdu', serif"
           : 'Outfit, sans-serif');
 
-      const len = Array.from(text.trim()).length;
-      const baseSize = isUrdu
-        ? len > 6
-          ? unit * 0.28
-          : len > 4
-          ? unit * 0.31
-          : len > 2
-          ? unit * 0.35
-          : len === 2
-          ? unit * 0.39
-          : unit * 0.45
-        : len > 7
-        ? unit * 0.29
-        : len > 4
-        ? unit * 0.33
-        : len > 2
-        ? unit * 0.38
-        : len === 2
-        ? unit * 0.44
-        : unit * 0.56;
+      const layout = resolveGuideTextLayout(ctx, {
+        text,
+        isUrdu,
+        width,
+        height,
+        fontFamily,
+        guideScale: scale,
+      });
 
-      let fontSize = Math.round(baseSize * scale);
       ctx.save();
-      ctx.font = `${isUrdu ? '400' : '700'} ${fontSize}px ${fontFamily}`;
-      const measured = ctx.measureText(text).width;
-      const maxAllowWidth = width * 0.84;
-      if (measured > maxAllowWidth && measured > 0) {
-        fontSize = Math.max(18, Math.floor(fontSize * (maxAllowWidth / measured)));
-        ctx.font = `${isUrdu ? '400' : '700'} ${fontSize}px ${fontFamily}`;
-      }
+      ctx.font = layout.fontString;
       ctx.fillStyle = `rgba(43, 36, 29, ${guideOpacity})`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.direction = isUrdu ? 'rtl' : 'ltr';
-      ctx.fillText(text, width / 2, isUrdu ? height * 0.49 : height * 0.52);
+      ctx.direction = layout.direction;
+      ctx.fillText(text, layout.centerX, layout.centerY);
       ctx.restore();
 
-      const childStrokePx = Math.max(8, unit * effectiveStrokeWidth);
-      const toleranceBandPx = Math.max(18, unit * effectiveHitTolerance * 0.82);
+      const childStrokePx = Math.max(3, unit * effectiveStrokeWidth);
+      const toleranceBandPx = Math.max(6, unit * effectiveHitTolerance * 0.82);
 
       if (testAsChild) {
         if (!childFreeDraw && orderedStrokes.length > 0) {
@@ -3053,19 +3039,52 @@ export const InteractiveStrokeCanvas: React.FC<Props> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setTestAsChild((v) => !v)}
-          aria-pressed={testAsChild}
-          className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
-            testAsChild
-              ? 'bg-[#3E7B5E] text-white border-[#2E624A] shadow-xs'
-              : 'bg-[#C86D3B] text-white border-[#B25C2E] hover:bg-[#B25C2E] shadow-xs'
-          }`}
-        >
-          <Eye className="w-4 h-4" />
-          <span>{testAsChild ? 'Exit Child Preview (Back to Editor)' : 'Test as Child Preview'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="text-xs font-medium tabular-nums inline-flex items-center gap-1.5 text-[#6E6256]">
+            {isReadOnly ? (
+              <>
+                <Lock className="w-3.5 h-3.5 text-[#2F5D8C] shrink-0" />
+                <span>Base Seed · Read-Only</span>
+              </>
+            ) : traceSaveStatus?.state === 'saving' ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F5D8C] shrink-0" />
+                <span className="text-[#2F5D8C]">Saving to shared DB...</span>
+              </>
+            ) : traceSaveStatus?.state === 'error' ? (
+              <span className="text-[#B83B2E] font-semibold">Autosave error · Retry edit</span>
+            ) : (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#3E7B5E] shrink-0" />
+                <span className="text-[#3E7B5E] font-semibold">
+                  Autosaved
+                  {traceSaveStatus?.lastSavedAt
+                    ? ` ${new Date(traceSaveStatus.lastSavedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}`
+                    : ''}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Synced live with Child Mode</span>
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setTestAsChild((v) => !v)}
+            aria-pressed={testAsChild}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+              testAsChild
+                ? 'bg-[#3E7B5E] text-white border-[#2E624A] shadow-xs'
+                : 'bg-[#C86D3B] text-white border-[#B25C2E] hover:bg-[#B25C2E] shadow-xs'
+            }`}
+          >
+            <Eye className="w-4 h-4" />
+            <span>{testAsChild ? 'Exit Child Preview (Back to Editor)' : 'Test as Child Preview'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Read-Only Base Seed Banner inside Author Mode */}

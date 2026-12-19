@@ -12,6 +12,11 @@ const VALID_THEMES: ReadonlySet<string> = new Set([
   'low-glare-night',
   'meadow-sky',
   'high-contrast',
+  'sunny-mango',
+  'berry-blossom',
+  'ocean-reef',
+  'emerald-jungle',
+  'aurora-arcade',
 ]);
 
 export class AlifAbacusThemeDb extends Dexie {

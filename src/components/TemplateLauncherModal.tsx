@@ -9,11 +9,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AnimationStyleId,
   DisplayLanguageMode,
   KidTemplateId,
   ThemeId,
 } from '../types/curriculum';
 import { THEME_OPTIONS } from '../services/canvasThemeSync';
+import { ANIMATION_OPTIONS } from '../services/animationPresets';
 
 export interface KidTemplateMeta {
   id: KidTemplateId;
@@ -53,11 +55,13 @@ interface Props {
   initialTemplate: KidTemplateId;
   initialLanguage: DisplayLanguageMode;
   initialTheme: ThemeId;
+  initialAnimation: AnimationStyleId;
   initialLocked: boolean;
   onConfirm: (config: {
     kidTemplate: KidTemplateId;
     preferredLanguage: DisplayLanguageMode;
     themeId: ThemeId;
+    animationStyle: AnimationStyleId;
     controlsLocked: boolean;
   }) => void;
   onClose: () => void;
@@ -121,6 +125,7 @@ export const TemplateLauncherModal: React.FC<Props> = ({
   initialTemplate,
   initialLanguage,
   initialTheme,
+  initialAnimation,
   initialLocked,
   onConfirm,
   onClose,
@@ -128,6 +133,7 @@ export const TemplateLauncherModal: React.FC<Props> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<KidTemplateId>(initialTemplate);
   const [selectedLanguage, setSelectedLanguage] = useState<DisplayLanguageMode>(initialLanguage);
   const [selectedTheme, setSelectedTheme] = useState<ThemeId>(initialTheme);
+  const [selectedAnimation, setSelectedAnimation] = useState<AnimationStyleId>(initialAnimation);
   const [lockOnStart, setLockOnStart] = useState<boolean>(initialLocked);
 
   if (!isOpen) return null;
@@ -252,9 +258,9 @@ export const TemplateLauncherModal: React.FC<Props> = ({
 
           <div className="space-y-2">
             <p className="text-xs font-semibold text-[var(--text-secondary)]">
-              3. Color Theme
+              3. Color Theme (Classic &amp; Vibrant)
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {THEME_OPTIONS.map((theme) => {
                 const active = selectedTheme === theme.id;
                 return (
@@ -262,7 +268,8 @@ export const TemplateLauncherModal: React.FC<Props> = ({
                     key={theme.id}
                     type="button"
                     onClick={() => setSelectedTheme(theme.id)}
-                    className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    title={theme.description}
+                    className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                       active
                         ? 'border-[var(--accent-guide)] bg-[var(--surface-wood)] text-[var(--text-primary)]'
                         : 'border-[var(--border-subtle)] bg-[var(--surface-paper)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -271,18 +278,56 @@ export const TemplateLauncherModal: React.FC<Props> = ({
                     <span className="truncate">{theme.shortLabel}</span>
                     <span className="inline-flex items-center -space-x-1 shrink-0" aria-hidden="true">
                       <span
-                        className="w-3.5 h-3.5 rounded-full border border-[var(--border-strong)]"
+                        className="w-3 h-3 rounded-full border border-[var(--border-strong)]"
                         style={{ backgroundColor: theme.swatches.paper }}
                       />
                       <span
-                        className="w-3.5 h-3.5 rounded-full border border-[var(--border-strong)]"
+                        className="w-3 h-3 rounded-full border border-[var(--border-strong)]"
                         style={{ backgroundColor: theme.swatches.accent }}
+                      />
+                      <span
+                        className="w-3 h-3 rounded-full border border-[var(--border-strong)]"
+                        style={{ backgroundColor: theme.swatches.secondary }}
                       />
                     </span>
                   </button>
                 );
               })}
             </div>
+          </div>
+        </div>
+
+        {/* 4. Animation & Motion Style */}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-[var(--text-secondary)]">
+            4. Animation &amp; Motion Feel
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {ANIMATION_OPTIONS.map((anim) => {
+              const active = selectedAnimation === anim.id;
+              return (
+                <button
+                  key={anim.id}
+                  type="button"
+                  onClick={() => setSelectedAnimation(anim.id)}
+                  className={`text-left rounded-xl p-2.5 border transition-colors cursor-pointer space-y-0.5 ${
+                    active
+                      ? 'border-[var(--accent-primary)] bg-[var(--surface-wood)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-paper)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display text-xs font-bold text-[var(--text-primary)]">
+                      {anim.label}
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />}
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+                    {anim.description}
+                  </p>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -313,6 +358,7 @@ export const TemplateLauncherModal: React.FC<Props> = ({
                 kidTemplate: selectedTemplate,
                 preferredLanguage: selectedLanguage,
                 themeId: selectedTheme,
+                animationStyle: selectedAnimation,
                 controlsLocked: lockOnStart,
               })
             }

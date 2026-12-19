@@ -1,4 +1,8 @@
 import { LanguageCode, LearningItem } from '../types/curriculum';
+import {
+  buildUrduAlphabetStatement,
+  ensureSpelledUrduAlphabetPrompt,
+} from '../data/urduPhonics';
 
 class AudioPlaybackService {
   private audioCtx: AudioContext | null = null;
@@ -74,13 +78,18 @@ class AudioPlaybackService {
       if (played) return;
     }
 
-    this.speakText(item.phonicsPrompt || item.label, item.language);
+    const spoken =
+      item.language === 'ur' && item.moduleType === 'alphabet'
+        ? ensureSpelledUrduAlphabetPrompt(item.symbol, item.label, item.phonicsPrompt)
+        : item.phonicsPrompt || item.label;
+    this.speakText(spoken, item.language);
   }
 
   /**
    * Spoken audio prompt specifically for Tracing Studio:
    * Checks profile audio / uploaded audio on the traced item first, then speaks:
-   *   - Alphabet: linked word if present ("Alif for Anaar" / "A is for Apple")
+   *   - Urdu Alphabet: "<LetterName>! <LetterName> سے بنتا ہے <Word>۔"
+   *   - English Alphabet: "<Letter> is for <Word>"
    *   - Words & Counting: phonicsPrompt or label
    */
   async playTracingPrompt(item: LearningItem, linkedWord?: LearningItem): Promise<void> {
@@ -106,13 +115,19 @@ class AudioPlaybackService {
       if (played) return;
     }
 
-    if (item.moduleType === 'alphabet' && linkedWord) {
-      const prompt =
-        item.language === 'ur'
-          ? `${item.label}، ${linkedWord.label}`
-          : `${item.label} is for ${linkedWord.label}`;
-      this.speakText(prompt, item.language);
-      return;
+    if (item.moduleType === 'alphabet') {
+      if (item.language === 'ur') {
+        const prompt =
+          linkedWord && linkedWord.label && linkedWord.label !== item.label
+            ? buildUrduAlphabetStatement(item.symbol, linkedWord.label)
+            : ensureSpelledUrduAlphabetPrompt(item.symbol, item.label, item.phonicsPrompt);
+        this.speakText(prompt, 'ur');
+        return;
+      }
+      if (linkedWord) {
+        this.speakText(`${item.symbol} is for ${linkedWord.label}`, 'en');
+        return;
+      }
     }
 
     this.speakText(item.phonicsPrompt || item.label, item.language);

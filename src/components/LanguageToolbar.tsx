@@ -10,11 +10,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import {
+  AnimationStyleId,
   DisplayLanguageMode,
   KidTemplateId,
   ThemeId,
 } from '../types/curriculum';
 import { THEME_OPTIONS } from '../services/canvasThemeSync';
+import { ANIMATION_OPTIONS } from '../services/animationPresets';
 import { KID_TEMPLATE_OPTIONS } from './TemplateLauncherModal';
 
 interface Props {
@@ -26,6 +28,8 @@ interface Props {
   onToggleSound: () => void;
   themeId: ThemeId;
   onChangeTheme: (theme: ThemeId) => void;
+  animationStyle: AnimationStyleId;
+  onChangeAnimationStyle: (style: AnimationStyleId) => void;
   controlsLocked: boolean;
   onLockControls: () => void;
   onRequestUnlockControls: () => void;
@@ -47,6 +51,8 @@ export const LanguageToolbar: React.FC<Props> = ({
   onToggleSound,
   themeId,
   onChangeTheme,
+  animationStyle,
+  onChangeAnimationStyle,
   controlsLocked,
   onLockControls,
   onRequestUnlockControls,
@@ -58,6 +64,8 @@ export const LanguageToolbar: React.FC<Props> = ({
   const activeTemplate =
     KID_TEMPLATE_OPTIONS.find((t) => t.id === kidTemplate) ?? KID_TEMPLATE_OPTIONS[0];
   const activeTheme = THEME_OPTIONS.find((t) => t.id === themeId) ?? THEME_OPTIONS[0];
+  const activeAnimation =
+    ANIMATION_OPTIONS.find((a) => a.id === animationStyle) ?? ANIMATION_OPTIONS[1];
   const activeLang =
     LANGUAGE_MODES.find((l) => l.value === languageMode) ?? LANGUAGE_MODES[0];
 
@@ -94,6 +102,10 @@ export const LanguageToolbar: React.FC<Props> = ({
           ·
         </span>
         <span className="hidden sm:inline truncate">{activeTheme.shortLabel}</span>
+        <span aria-hidden="true" className="hidden md:inline">
+          ·
+        </span>
+        <span className="hidden md:inline truncate">{activeAnimation.shortLabel}</span>
         {controlsLocked && (
           <>
             <span aria-hidden="true">·</span>
@@ -150,8 +162,8 @@ export const LanguageToolbar: React.FC<Props> = ({
           {menuOpen && (
             <div
               role="menu"
-              aria-label="Mode, language, and theme switcher"
-              className="absolute right-0 mt-2 w-[310px] sm:w-[340px] rounded-2xl bg-[var(--surface-paper)] border border-[var(--border-subtle)] shadow-2xl p-3.5 z-50 space-y-4"
+              aria-label="Mode, language, theme, and animation switcher"
+              className="absolute right-0 mt-2 w-[320px] sm:w-[376px] max-h-[82vh] overflow-y-auto rounded-2xl bg-[var(--surface-paper)] border border-[var(--border-subtle)] shadow-2xl p-3.5 z-50 space-y-4"
             >
               {controlsLocked ? (
                 <div className="space-y-3.5">
@@ -235,12 +247,17 @@ export const LanguageToolbar: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {/* 3. Visual Theme Selector */}
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                      Theme
-                    </p>
-                    <div className="grid grid-cols-2 gap-1.5">
+                  {/* 3. Visual Theme Selector (Classic + Vibrant Palettes) */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        Theme ({activeTheme.label})
+                      </p>
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {activeTheme.category === 'vibrant' ? 'Vibrant' : 'Classic'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
                       {THEME_OPTIONS.map((opt) => {
                         const selected = opt.id === themeId;
                         return (
@@ -248,22 +265,60 @@ export const LanguageToolbar: React.FC<Props> = ({
                             key={opt.id}
                             type="button"
                             onClick={() => onChangeTheme(opt.id)}
-                            className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            title={opt.label}
+                            className={`min-h-[38px] px-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
                               selected
                                 ? 'bg-[var(--surface-wood)] border-[var(--accent-guide)] text-[var(--text-primary)]'
                                 : 'bg-[var(--surface-paper)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                           >
                             <span className="truncate">{opt.shortLabel}</span>
-                            <span className="inline-flex items-center gap-1 shrink-0">
+                            <span className="inline-flex items-center -space-x-1 shrink-0" aria-hidden="true">
                               <span
-                                className="w-3 h-3 rounded-full border border-[var(--border-strong)]"
+                                className="w-2.5 h-2.5 rounded-full border border-[var(--border-strong)]"
+                                style={{ backgroundColor: opt.swatches.paper }}
+                              />
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-[var(--border-strong)]"
                                 style={{ backgroundColor: opt.swatches.accent }}
                               />
-                              {selected && (
-                                <Check className="w-3.5 h-3.5 text-[var(--accent-success)]" />
-                              )}
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-[var(--border-strong)]"
+                                style={{ backgroundColor: opt.swatches.secondary }}
+                              />
                             </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4. Animation Style Selector */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        Animation
+                      </p>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {activeAnimation.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 p-1 bg-[var(--surface-wood)] border border-[var(--border-subtle)] rounded-xl">
+                      {ANIMATION_OPTIONS.map((opt) => {
+                        const selected = opt.id === animationStyle;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeAnimationStyle(opt.id)}
+                            title={opt.description}
+                            className={`min-h-[36px] px-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-[var(--surface-paper)] text-[var(--text-primary)] shadow-xs border border-[var(--border-subtle)]'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {opt.shortLabel}
                           </button>
                         );
                       })}

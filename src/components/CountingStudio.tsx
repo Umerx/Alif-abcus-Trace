@@ -8,13 +8,23 @@ import {
   RotateCcw,
   Volume2,
 } from 'lucide-react';
-import { DisplayLanguageMode, KidTemplateId, LearningItem } from '../types/curriculum';
+import {
+  AnimationStyleId,
+  DisplayLanguageMode,
+  KidTemplateId,
+  LearningItem,
+} from '../types/curriculum';
+import {
+  getCelebrationBurstProps,
+  getInteractiveMotionProps,
+} from '../services/animationPresets';
 import { audioService } from '../services/audioService';
 import { MontessoriIllustration } from './MontessoriIllustration';
 
 interface Props {
   languageMode: DisplayLanguageMode;
   kidTemplate: KidTemplateId;
+  animationStyle?: AnimationStyleId;
   items: LearningItem[];
   onOpenTraceForItem: (item: LearningItem) => void;
 }
@@ -26,9 +36,12 @@ const URDU_NUMERALS = ['', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹',
 export const CountingStudio: React.FC<Props> = ({
   languageMode,
   kidTemplate,
+  animationStyle = 'gentle',
   items,
   onOpenTraceForItem,
 }) => {
+  const interactiveProps = getInteractiveMotionProps(animationStyle);
+  const celebrationProps = getCelebrationBurstProps(animationStyle);
   const [playMode, setPlayMode] = useState<'count' | 'quiz'>('count');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [tappedIndices, setTappedIndices] = useState<number[]>([]);
@@ -214,9 +227,20 @@ export const CountingStudio: React.FC<Props> = ({
                   <motion.button
                     key={`${currentItem.id}-${idx}`}
                     type="button"
-                    whileTap={{ scale: 0.9 }}
-                    animate={isCounted ? { scale: [1, 1.12, 1.04] } : { scale: 1 }}
-                    transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={interactiveProps.whileHover}
+                    whileTap={interactiveProps.whileTap}
+                    animate={
+                      isCounted
+                        ? animationStyle === 'lively'
+                          ? { scale: [1, 1.18, 1.05], rotate: [0, -3, 2, 0] }
+                          : { scale: [1, 1.12, 1.04] }
+                        : { scale: 1, rotate: 0 }
+                    }
+                    transition={
+                      animationStyle === 'playful' || animationStyle === 'lively'
+                        ? { duration: 0.4, ease: [0.22, 1, 0.36, 1] }
+                        : { duration: 0.32, ease: [0.16, 1, 0.3, 1] }
+                    }
                     onClick={() => handleTapObject(idx)}
                     className={`relative aspect-square rounded-2xl p-3 flex flex-col items-center justify-center transition-colors cursor-pointer ${
                       isCounted
@@ -263,8 +287,9 @@ export const CountingStudio: React.FC<Props> = ({
 
             {allCounted && (
               <motion.div
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
+                initial={celebrationProps.initial}
+                animate={celebrationProps.animate}
+                transition={celebrationProps.transition}
                 className="mt-5 pt-4 border-t border-[var(--border-subtle)] flex items-center justify-center gap-2 text-lg font-bold text-[var(--accent-success)]"
               >
                 <CheckCircle2 className="w-6 h-6" />
@@ -448,9 +473,20 @@ export const CountingStudio: React.FC<Props> = ({
                     <motion.button
                       key={`${currentItem.id}-${idx}`}
                       type="button"
-                      whileTap={{ scale: 0.92 }}
-                      animate={isCounted ? { scale: [1, 1.12, 1.03] } : { scale: 1 }}
-                      transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+                      whileHover={interactiveProps.whileHover}
+                      whileTap={interactiveProps.whileTap}
+                      animate={
+                        isCounted
+                          ? animationStyle === 'lively'
+                            ? { scale: [1, 1.16, 1.04], rotate: [0, -3, 2, 0] }
+                            : { scale: [1, 1.12, 1.03] }
+                          : { scale: 1, rotate: 0 }
+                      }
+                      transition={
+                        animationStyle === 'playful' || animationStyle === 'lively'
+                          ? { duration: 0.4, ease: [0.22, 1, 0.36, 1] }
+                          : { duration: 0.32, ease: [0.16, 1, 0.3, 1] }
+                      }
                       onClick={() => handleTapObject(idx)}
                       className={`relative aspect-square rounded-2xl p-2.5 flex flex-col items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-guide)] ${
                         isCounted
@@ -517,9 +553,9 @@ export const CountingStudio: React.FC<Props> = ({
 
                   {allCounted ? (
                     <motion.div
-                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      initial={celebrationProps.initial}
+                      animate={celebrationProps.animate}
+                      transition={celebrationProps.transition}
                       className="flex items-center gap-3"
                     >
                       <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--accent-success)]">
@@ -595,10 +631,10 @@ export const CountingStudio: React.FC<Props> = ({
                   <AnimatePresence>
                     {quizFeedback === 'correct' && (
                       <motion.div
-                        initial={{ opacity: 0, y: 8, scale: 0.97 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        initial={celebrationProps.initial}
+                        animate={celebrationProps.animate}
                         exit={{ opacity: 0, y: 6 }}
-                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        transition={celebrationProps.transition}
                         className="flex items-center justify-between gap-3 bg-[var(--surface-paper)] border border-[var(--accent-success)] rounded-xl px-4 py-3"
                       >
                         <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--accent-success)]">

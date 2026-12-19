@@ -147,11 +147,11 @@ app.get('/api/gemini/voices', async (req: Request, res: Response) => {
   }
 });
 
-// Single-item / Batch TTS synthesis via gemini-3.8-flash-lite-tts
+// Single-item / Batch TTS synthesis via gemini-3.8-flash-lite-tts & gemini-3.8-flash-tts
 app.post('/api/gemini/tts', async (req: Request, res: Response) => {
   if (!assertApiKeyConfigured(res)) return;
 
-  const { text, language, voiceName, style } = req.body ?? {};
+  const { text, language, voiceName, style, ttsModelTier } = req.body ?? {};
   if (typeof text !== 'string' || !text.trim()) {
     return res.status(400).json({ error: 'TTS text is required.' });
   }
@@ -160,41 +160,49 @@ app.post('/api/gemini/tts', async (req: Request, res: Response) => {
     typeof voiceName === 'string' && /^[A-Za-z0-9_-]{2,64}$/.test(voiceName.trim())
       ? voiceName.trim()
       : 'Kore';
-  const langLabel = language === 'ur' ? 'Urdu (clear native Nastaliq pronunciation)' : 'English';
+  const isUrdu = language === 'ur';
+  const speechLang = isUrdu ? 'ur-PK' : 'en-US';
+  const langLabel = isUrdu ? 'Urdu (clear native Nastaliq pronunciation)' : 'English';
   const safeStyle =
     typeof style === 'string' && style.trim()
-      ? style.trim().slice(0, 220)
+      ? style.trim().slice(0, 320)
       : `Warm, gentle Montessori teacher speaking ${langLabel} slowly and clearly for ages 3-6`;
+  const modelId =
+    ttsModelTier === 'design' ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
 
   try {
     const { ttsAi } = ensureClients();
-    const response = await ttsAi.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
+    const interaction = await ttsAi.interactions.create({
+      model: modelId,
+      input: [
         {
-          role: 'user',
-          parts: [
+          type: 'text',
+          text: cleanText,
+          annotations: [
             {
-              text: cleanText,
-              speechMetadata: {
-                style: safeStyle,
-              },
+              type: 'speech_metadata',
+              style: safeStyle,
             },
           ],
         },
       ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: safeVoice },
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: speechLang,
+            voice: safeVoice,
           },
-        },
+        ],
       },
-    });
+      stream: false,
+      store: false,
+    } as Parameters<typeof ttsAi.interactions.create>[0] & { stream: false });
 
     const audioBase64 =
-      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      interaction && typeof interaction === 'object' && 'output_audio' in interaction
+        ? (interaction as { output_audio?: { data?: string } }).output_audio?.data
+        : undefined;
     if (!audioBase64) {
       return res.status(502).json({
         error: 'Gemini TTS returned an empty audio response. Try a different prompt or voice.',
@@ -205,6 +213,8 @@ app.post('/api/gemini/tts', async (req: Request, res: Response) => {
       audioBase64,
       mimeType: 'audio/wav',
       voiceName: safeVoice,
+      language: speechLang,
+      model: modelId,
     });
   } catch (err) {
     const formatted = formatGeminiError(err);
@@ -400,6 +410,7 @@ function buildLiveSystemInstruction(
 ${itemDesc}
 Rules:
 - Keep spoken responses ultra-brief (under 6 words) so you never talk over the author's recording takes.
+- For Urdu items, expect and model full letter names (Alif, Bay, Pay, Jeem) followed by "se banta hai" statements rather than isolated phonetic sounds.
 - When the author speaks the target letter/word clearly, wait briefly or acknowledge crisply ("Great take—say save or next").
 - Whenever the author says "save", "save and next", "next", or "good", call save_and_next_item immediately.
 - Whenever the author says "skip", call skip_item.

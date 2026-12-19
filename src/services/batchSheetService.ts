@@ -6,6 +6,7 @@ import {
   WordThemeCategory,
 } from '../types/curriculum';
 import { VISUAL_KEY_OPTIONS } from '../components/MontessoriIllustration';
+import { buildUrduAlphabetStatement } from '../data/urduPhonics';
 
 export type CurriculumFieldKey =
   | 'id'
@@ -530,7 +531,7 @@ export function createSampleRows(
             label: 'تتلی',
             bilingualGloss: 'Butterfly',
             transliteration: 'Tay — Titli',
-            phonicsPrompt: 'ت سے تتلی',
+            phonicsPrompt: buildUrduAlphabetStatement('ت', 'تتلی'),
             visualKey: 'butterfly',
             accentTone: 'cedar',
             sortOrder: '4',
@@ -910,7 +911,11 @@ export function validateBatchRows(
     const phonicsPrompt =
       phonicsRaw ||
       existing?.phonicsPrompt ||
-      (language === 'ur' ? `${symbol}، ${label}` : `${symbol} — ${label}`);
+      (language === 'ur'
+        ? moduleType === 'alphabet'
+          ? buildUrduAlphabetStatement(symbol, label)
+          : `${symbol}، ${label}`
+        : `${symbol} — ${label}`);
 
     const linkedLetter = readField('linkedLetter').value || existing?.linkedLetter || undefined;
     const breakdownRaw = readField('letterBreakdown').value;

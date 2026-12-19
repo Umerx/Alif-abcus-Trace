@@ -24,7 +24,14 @@ export type ThemeId =
   | 'montessori-wood'
   | 'low-glare-night'
   | 'meadow-sky'
-  | 'high-contrast';
+  | 'high-contrast'
+  | 'sunny-mango'
+  | 'berry-blossom'
+  | 'ocean-reef'
+  | 'emerald-jungle'
+  | 'aurora-arcade';
+
+export type AnimationStyleId = 'calm' | 'gentle' | 'playful' | 'lively';
 
 export interface NormalizedPoint {
   x: number; // 0..1 relative to trace canvas aspect box
@@ -144,6 +151,7 @@ export interface AppSettings {
   tracingStage?: TracingStage;
   strokeWidthPreset?: StrokeWidthPreset;
   kidTemplate?: KidTemplateId;
+  animationStyle?: AnimationStyleId;
   controlsLocked?: boolean;
   hasCompletedLauncher?: boolean;
   seedVersion: number;
@@ -160,3 +168,9 @@ export interface ExportBundle {
   learningItems: LearningItem[];
   tracePaths: TracePath[];
 }
+
+export interface TraceSaveStatus {
+  state: 'idle' | 'saving' | 'saved' | 'error';
+  lastSavedAt?: string;
+}
+

@@ -7,6 +7,7 @@ import {
   WordThemeCategory,
 } from '../../types/curriculum';
 import { VISUAL_KEY_OPTIONS } from '../MontessoriIllustration';
+import { buildUrduAlphabetStatement } from '../../data/urduPhonics';
 
 interface Props {
   existingIds: Set<string>;
@@ -69,7 +70,10 @@ export const AddItemModal: React.FC<Props> = ({
         label: trimmedLabel,
         bilingualGloss: bilingualGloss.trim() || undefined,
         transliteration: transliteration.trim() || undefined,
-        phonicsPrompt: trimmedLabel,
+        phonicsPrompt:
+          language === 'ur' && moduleType === 'alphabet'
+            ? buildUrduAlphabetStatement(trimmedSymbol, trimmedLabel)
+            : trimmedLabel,
         themeCategory: moduleType === 'word' ? themeCategory : undefined,
         linkedLetter: linkedLetter.trim() || (letters[0] ?? undefined),
         letterBreakdown: moduleType === 'word' ? letters : undefined,

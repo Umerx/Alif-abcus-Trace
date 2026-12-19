@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Edit3,
   Loader2,
   Mic,
   Play,
@@ -24,6 +26,15 @@ import {
   LearningItem,
 } from '../../types/curriculum';
 import { audioService } from '../../services/audioService';
+import {
+  buildUrduAlphabetStatement,
+  detectUrduVerbForm,
+  DIALOGUE_SCRIPT_PRESETS,
+  ensureSpelledUrduAlphabetPrompt,
+  parseBulkDialogueLines,
+  URDU_VERB_PHRASES,
+  UrduVerbForm,
+} from '../../data/urduPhonics';
 
 interface VoiceOption {
   id: string;
@@ -44,10 +55,77 @@ interface Props {
     source: AudioAssetSource
   ) => Promise<void>;
   onDeleteAudioAsset: (itemId: string) => Promise<void>;
+  onUpdateItem: (nextItem: LearningItem) => Promise<void>;
+  onBatchUpdatePrompts: (
+    updates: Array<{ itemId: string; phonicsPrompt: string }>
+  ) => Promise<void>;
 }
 
 type GeminiAudioSubMode = 'live' | 'tts';
-type PromptSourceMode = 'phonics' | 'symbol_label' | 'label_only';
+type PromptSourceMode =
+  | 'phonics'
+  | 'symbol_label'
+  | 'label_only'
+  | 'custom_rows'
+  | 'bulk_paste';
+type TtsModelTier = 'lite' | 'design';
+
+interface UrduVoicePersona {
+  id: string;
+  label: string;
+  recommendedVoice: string;
+  modelTier: TtsModelTier;
+  stylePrompt: string;
+  summary: string;
+}
+
+const URDU_VOICE_PERSONAS: UrduVoicePersona[] = [
+  {
+    id: 'ustani_teacher',
+    label: 'Ustani Ji · Montessori Teacher',
+    recommendedVoice: 'Kore',
+    modelTier: 'lite',
+    stylePrompt:
+      'Warm, gentle female Pakistani Urdu Montessori teacher (Ustani Ji) speaking standard ur-PK Urdu cleanly, always pronouncing full Urdu Harf names (Alif, Bay, Pay, Jeem) followed naturally by "se banta hai" statements slowly for ages 3 to 6.',
+    summary: 'Slow, warm classroom Nastaliq pronunciation (Kore)',
+  },
+  {
+    id: 'dadi_storyteller',
+    label: 'Dadi / Nana · Storyteller',
+    recommendedVoice: 'Aoede',
+    modelTier: 'lite',
+    stylePrompt:
+      'Affectionate, melodic Urdu elder storyteller speaking ur-PK Urdu with warm rhythm, reading each Urdu letter name clearly before its full sentence for young children.',
+    summary: 'Gentle, rhythmic bedtime storytelling cadence (Aoede)',
+  },
+  {
+    id: 'phonics_coach',
+    label: 'Haroof & Nuqta Coach',
+    recommendedVoice: 'Puck',
+    modelTier: 'lite',
+    stylePrompt:
+      'Crisp, articulate Urdu Qaida educator pronouncing exact full Haroof-e-Tahajji letter names (Alif, Bay, Pay, Ttay) and complete "se banta hai" teaching sentences clearly in standard ur-PK Urdu.',
+    summary: 'Crisp Haroof-e-Tahajji letter-name clarity (Puck)',
+  },
+  {
+    id: 'child_companion',
+    label: 'Friendly Child-Safe Companion',
+    recommendedVoice: 'Zephyr',
+    modelTier: 'lite',
+    stylePrompt:
+      'Bright, patient, soft-spoken Urdu learning companion speaking encouraging, easy-to-repeat ur-PK Urdu letter names and short Qaida sentences for preschoolers.',
+    summary: 'Bright, encouraging preschool voice (Zephyr)',
+  },
+  {
+    id: 'custom_urdu_design',
+    label: 'Custom Urdu Voice Design (Flash TTS)',
+    recommendedVoice: 'Charon',
+    modelTier: 'design',
+    stylePrompt:
+      'Calm, resonant Pakistani Urdu educator pronouncing full Harf names (Alif, Bay, Pay) followed by natural Qaida sentences slowly and clearly with regional warmth for early learners.',
+    summary: 'Editable custom persona direction via gemini-3.8-flash-tts',
+  },
+];
 
 const DEFAULT_VOICES: VoiceOption[] = [
   { id: 'Kore', display_name: 'Kore', gender: 'female', description: 'Clear, warm teaching voice' },
@@ -147,12 +225,26 @@ function encodeInt16ChunksToWavBlob(chunks: Int16Array[], sampleRate = 16000): B
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-function buildItemSpeechText(item: LearningItem, mode: PromptSourceMode): string {
+function buildItemSpeechText(
+  item: LearningItem,
+  mode: PromptSourceMode,
+  draftPrompts?: Record<string, string>
+): string {
+  if (mode === 'custom_rows' || mode === 'bulk_paste') {
+    const draft = draftPrompts?.[item.id]?.trim();
+    if (draft) return draft;
+  }
   if (mode === 'label_only') {
     return item.label || item.symbol;
   }
   if (mode === 'symbol_label') {
+    if (item.language === 'ur' && item.moduleType === 'alphabet') {
+      return buildUrduAlphabetStatement(item.symbol, item.label);
+    }
     return item.symbol === item.label ? item.label : `${item.symbol}. ${item.label}`;
+  }
+  if (item.language === 'ur' && item.moduleType === 'alphabet') {
+    return ensureSpelledUrduAlphabetPrompt(item.symbol, item.label, item.phonicsPrompt);
   }
   return item.phonicsPrompt || item.label || item.symbol;
 }
@@ -164,16 +256,39 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
   audioAssetMap,
   onSaveAudioAsset,
   onDeleteAudioAsset,
+  onUpdateItem,
+  onBatchUpdatePrompts,
 }) => {
   const [mode, setMode] = useState<GeminiAudioSubMode>('live');
   const [voices, setVoices] = useState<VoiceOption[]>(DEFAULT_VOICES);
   const [selectedVoice, setSelectedVoice] = useState<string>('Zephyr');
   const [ttsVoice, setTtsVoice] = useState<string>('Kore');
   const [ttsStyle, setTtsStyle] = useState<string>(
-    'Warm, gentle Montessori teacher speaking slowly and clearly for ages 3 to 6'
+    'Warm, gentle Montessori teacher speaking English slowly and clearly for ages 3 to 6.'
+  );
+  const [urduPersonaId, setUrduPersonaId] = useState<string>(URDU_VOICE_PERSONAS[0].id);
+  const [urduVoice, setUrduVoice] = useState<string>(URDU_VOICE_PERSONAS[0].recommendedVoice);
+  const [urduStyle, setUrduStyle] = useState<string>(URDU_VOICE_PERSONAS[0].stylePrompt);
+  const [urduModelTier, setUrduModelTier] = useState<TtsModelTier>(
+    URDU_VOICE_PERSONAS[0].modelTier
   );
   const [promptSource, setPromptSource] = useState<PromptSourceMode>('phonics');
   const [overwriteExisting, setOverwriteExisting] = useState(false);
+  const [serverStatus, setServerStatus] = useState<
+    'checking' | 'connected' | 'missing_key' | 'offline'
+  >('checking');
+
+  // Custom Dialogue, Row Verb Switcher & Bulk Paste State
+  const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(() => new Set());
+  const [expandedEditIds, setExpandedEditIds] = useState<Set<string>>(() => new Set());
+  const [rowDraftPrompts, setRowDraftPrompts] = useState<Record<string, string>>({});
+  const [savingPromptId, setSavingPromptId] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(
+    DIALOGUE_SCRIPT_PRESETS[0].id
+  );
+  const [bulkPasteText, setBulkPasteText] = useState<string>('');
+  const [isApplyingBatchPrompts, setIsApplyingBatchPrompts] = useState(false);
+  const [dialogueNotice, setDialogueNotice] = useState<string | null>(null);
 
   // ============================================================================
   // LIVE VOICE CAPTURE STATE & REFS (Stale-closure safe)
@@ -213,9 +328,23 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
     }
   }, [filteredItems.length, liveQueueIdx]);
 
-  // Load voice presets once
+  // Load Gemini server health and voice presets once
   useEffect(() => {
     let active = true;
+    fetch('/api/gemini/health')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data && data.ok) {
+          setServerStatus(data.configured ? 'connected' : 'missing_key');
+        } else {
+          setServerStatus('offline');
+        }
+      })
+      .catch(() => {
+        if (active) setServerStatus('offline');
+      });
+
     fetch('/api/gemini/voices')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -291,7 +420,10 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
           symbol: item.symbol,
           label: item.label,
           language: item.language,
-          phonicsPrompt: item.phonicsPrompt,
+          phonicsPrompt:
+            item.language === 'ur' && item.moduleType === 'alphabet'
+              ? ensureSpelledUrduAlphabetPrompt(item.symbol, item.label, item.phonicsPrompt)
+              : item.phonicsPrompt,
           transliteration: item.transliteration,
         },
         position: { index: idx, total: list.length },
@@ -433,7 +565,10 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
                   symbol: item.symbol,
                   label: item.label,
                   language: item.language,
-                  phonicsPrompt: item.phonicsPrompt,
+                  phonicsPrompt:
+                    item.language === 'ur' && item.moduleType === 'alphabet'
+                      ? ensureSpelledUrduAlphabetPrompt(item.symbol, item.label, item.phonicsPrompt)
+                      : item.phonicsPrompt,
                   transliteration: item.transliteration,
                 }
               : undefined,
@@ -588,17 +723,180 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
     Record<string, { state: 'done' | 'error'; message?: string }>
   >({});
   const [ttsGlobalError, setTtsGlobalError] = useState<string | null>(null);
-  const [testingVoice, setTestingVoice] = useState(false);
+  const [testingLang, setTestingLang] = useState<'en' | 'ur' | null>(null);
   const batchAbortRef = useRef<AbortController | null>(null);
 
+  const targetScopeItems = useMemo(() => {
+    if (selectedItemIds.size === 0) return filteredItems;
+    const subset = filteredItems.filter((item) => selectedItemIds.has(item.id));
+    return subset.length > 0 ? subset : filteredItems;
+  }, [filteredItems, selectedItemIds]);
+
   const ttsTargetQueue = useMemo(() => {
-    if (overwriteExisting) return filteredItems;
-    return filteredItems.filter((item) => !audioAssetMap.has(item.id));
-  }, [filteredItems, audioAssetMap, overwriteExisting]);
+    if (overwriteExisting) return targetScopeItems;
+    return targetScopeItems.filter((item) => !audioAssetMap.has(item.id));
+  }, [targetScopeItems, audioAssetMap, overwriteExisting]);
+
+  const activeDialoguePreset = useMemo(
+    () =>
+      DIALOGUE_SCRIPT_PRESETS.find((p) => p.id === selectedPresetId) ?? DIALOGUE_SCRIPT_PRESETS[0],
+    [selectedPresetId]
+  );
+
+  const parsedBulkPaste = useMemo(
+    () => parseBulkDialogueLines(bulkPasteText, targetScopeItems),
+    [bulkPasteText, targetScopeItems]
+  );
+
+  const handleToggleRowSelect = (itemId: string) => {
+    setSelectedItemIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  };
+
+  const handleToggleInlineEditor = (item: LearningItem) => {
+    setExpandedEditIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) {
+        next.delete(item.id);
+      } else {
+        next.add(item.id);
+        setRowDraftPrompts((drafts) => ({
+          ...drafts,
+          [item.id]: drafts[item.id] ?? buildItemSpeechText(item, 'phonics'),
+        }));
+      }
+      return next;
+    });
+  };
+
+  const handleSaveSingleRowDialogue = async (item: LearningItem, explicitText?: string) => {
+    if (isReadOnly) return;
+    const nextPrompt = (
+      explicitText ??
+      rowDraftPrompts[item.id] ??
+      buildItemSpeechText(item, 'phonics')
+    ).trim();
+    if (!nextPrompt) return;
+    setSavingPromptId(item.id);
+    setDialogueNotice(null);
+    try {
+      await onUpdateItem({
+        ...item,
+        phonicsPrompt: nextPrompt,
+      });
+      setRowDraftPrompts((prev) => ({ ...prev, [item.id]: nextPrompt }));
+      setDialogueNotice(`Saved "${item.symbol}" dialogue to shared database.`);
+    } finally {
+      setSavingPromptId(null);
+    }
+  };
+
+  const handleChangeUrduRowVerb = async (item: LearningItem, modeChoice: UrduVerbForm | 'custom') => {
+    if (modeChoice === 'custom') {
+      setExpandedEditIds((prev) => new Set(prev).add(item.id));
+      setRowDraftPrompts((prev) => ({
+        ...prev,
+        [item.id]: prev[item.id] ?? buildItemSpeechText(item, 'phonics'),
+      }));
+      return;
+    }
+    const nextSentence = buildUrduAlphabetStatement(item.symbol, item.label, modeChoice);
+    setRowDraftPrompts((prev) => ({ ...prev, [item.id]: nextSentence }));
+    if (!isReadOnly) {
+      await handleSaveSingleRowDialogue(item, nextSentence);
+    }
+  };
+
+  const handleApplyPresetToTarget = async () => {
+    if (isReadOnly || targetScopeItems.length === 0) return;
+    const scopedItems =
+      activeDialoguePreset.languageScope === 'all'
+        ? targetScopeItems
+        : targetScopeItems.filter((i) => i.language === activeDialoguePreset.languageScope);
+
+    if (scopedItems.length === 0) {
+      setDialogueNotice(
+        `No ${activeDialoguePreset.languageScope === 'ur' ? 'Urdu' : 'English'} items in current target rows.`
+      );
+      return;
+    }
+
+    setIsApplyingBatchPrompts(true);
+    setDialogueNotice(null);
+    try {
+      const updates = scopedItems.map((item) => ({
+        itemId: item.id,
+        phonicsPrompt: activeDialoguePreset.buildPrompt(item),
+      }));
+      await onBatchUpdatePrompts(updates);
+      setRowDraftPrompts((prev) => {
+        const next = { ...prev };
+        for (const u of updates) next[u.itemId] = u.phonicsPrompt;
+        return next;
+      });
+      setDialogueNotice(
+        `Applied "${activeDialoguePreset.label}" to ${updates.length} items and synced with Child Mode.`
+      );
+    } finally {
+      setIsApplyingBatchPrompts(false);
+    }
+  };
+
+  const handleLoadTargetIntoPasteBox = () => {
+    const lines = targetScopeItems.map(
+      (item) => `${item.symbol} | ${buildItemSpeechText(item, 'phonics', rowDraftPrompts)}`
+    );
+    setBulkPasteText(lines.join('\n'));
+    setDialogueNotice(
+      `Loaded ${lines.length} rows into the script editor. Edit any line and click Apply & Save.`
+    );
+  };
+
+  const handleApplyBulkPaste = async () => {
+    if (isReadOnly || parsedBulkPaste.matches.length === 0) return;
+    setIsApplyingBatchPrompts(true);
+    setDialogueNotice(null);
+    try {
+      const updates = parsedBulkPaste.matches.map((m) => ({
+        itemId: m.item.id,
+        phonicsPrompt: m.dialogue,
+      }));
+      await onBatchUpdatePrompts(updates);
+      setRowDraftPrompts((prev) => {
+        const next = { ...prev };
+        for (const u of updates) next[u.itemId] = u.phonicsPrompt;
+        return next;
+      });
+      setDialogueNotice(
+        `Saved ${updates.length} pasted ${updates.length === 1 ? 'dialogue' : 'dialogues'} to shared database.`
+      );
+    } finally {
+      setIsApplyingBatchPrompts(false);
+    }
+  };
+
+  const activeUrduPersona = useMemo(
+    () => URDU_VOICE_PERSONAS.find((p) => p.id === urduPersonaId) ?? URDU_VOICE_PERSONAS[0],
+    [urduPersonaId]
+  );
+
+  const handleSelectUrduPersona = useCallback((personaId: string) => {
+    const preset = URDU_VOICE_PERSONAS.find((p) => p.id === personaId);
+    if (!preset) return;
+    setUrduPersonaId(preset.id);
+    setUrduVoice(preset.recommendedVoice);
+    setUrduStyle(preset.stylePrompt);
+    setUrduModelTier(preset.modelTier);
+  }, []);
 
   const generateSingleTtsItem = useCallback(
     async (item: LearningItem, signal?: AbortSignal): Promise<void> => {
-      const text = buildItemSpeechText(item, promptSource);
+      const text = buildItemSpeechText(item, promptSource, rowDraftPrompts);
+      const isUrdu = item.language === 'ur';
       const response = await fetch('/api/gemini/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -606,8 +904,9 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
         body: JSON.stringify({
           text,
           language: item.language,
-          voiceName: ttsVoice,
-          style: ttsStyle,
+          voiceName: isUrdu ? urduVoice : ttsVoice,
+          style: isUrdu ? urduStyle : ttsStyle,
+          ttsModelTier: isUrdu ? urduModelTier : 'lite',
         }),
       });
       const payload = await response.json().catch(() => ({}));
@@ -627,7 +926,16 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
       const wavBlob = new Blob([bytes.buffer as ArrayBuffer], { type: 'audio/wav' });
       await onSaveAudioAsset(item.id, wavBlob, `${item.id}.wav`, 'ai_tts');
     },
-    [promptSource, ttsVoice, ttsStyle, onSaveAudioAsset]
+    [
+      promptSource,
+      rowDraftPrompts,
+      ttsVoice,
+      ttsStyle,
+      urduVoice,
+      urduStyle,
+      urduModelTier,
+      onSaveAudioAsset,
+    ]
   );
 
   const handleRunBatchTts = useCallback(async () => {
@@ -675,23 +983,26 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
     batchAbortRef.current?.abort();
   };
 
-  const handleTestVoiceSample = async () => {
-    if (testingVoice) return;
-    setTestingVoice(true);
+  const handleTestVoiceSample = async (lang: 'en' | 'ur') => {
+    if (testingLang !== null) return;
+    setTestingLang(lang);
     setTtsGlobalError(null);
-    const sampleItem = filteredItems[0];
+    const sampleItem = filteredItems.find((item) => item.language === lang);
     const sampleText = sampleItem
       ? buildItemSpeechText(sampleItem, promptSource)
-      : 'Alif se Anaar. A is for Apple.';
+      : lang === 'ur'
+      ? 'الف! الف سے بنتا ہے انار۔'
+      : 'A is for Apple.';
     try {
       const response = await fetch('/api/gemini/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: sampleText,
-          language: sampleItem?.language ?? 'en',
-          voiceName: ttsVoice,
-          style: ttsStyle,
+          language: lang,
+          voiceName: lang === 'ur' ? urduVoice : ttsVoice,
+          style: lang === 'ur' ? urduStyle : ttsStyle,
+          ttsModelTier: lang === 'ur' ? urduModelTier : 'lite',
         }),
       });
       const payload = await response.json().catch(() => ({}));
@@ -704,7 +1015,7 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
     } catch (err) {
       setTtsGlobalError(err instanceof Error ? err.message : 'Voice preview failed.');
     } finally {
-      setTestingVoice(false);
+      setTestingLang(null);
     }
   };
 
@@ -746,12 +1057,40 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
           </button>
         </div>
 
-        <p className="text-xs text-[#6E6256]">
-          {mode === 'live'
-            ? 'Speak naturally through your subset—say "Save and next", "Repeat", or "Skip" hands-free.'
-            : `Synthesize studio-clear WAV clips into "${activeProfile.name}" and export with your audio manifest.`}
-        </p>
+        <div className="flex flex-col sm:items-end gap-0.5 text-xs text-[#6E6256]">
+          <p>
+            {mode === 'live'
+              ? 'Speak naturally through your subset—say "Save and next", "Repeat", or "Skip" hands-free.'
+              : `Synthesize studio-clear WAV clips into "${activeProfile.name}" and export with your audio manifest.`}
+          </p>
+          <p className="text-[11px] font-mono tabular-nums text-[#6E6256]">
+            {serverStatus === 'connected'
+              ? 'Gemini Server Connected · Live Urdu ASR & AI TTS ready · Offline playback via IndexedDB + ur-PK Web Speech'
+              : serverStatus === 'missing_key'
+              ? 'API Key Not Set on Server · Offline playback, WAV upload & ur-PK/en-US embedded phonetics stay active'
+              : serverStatus === 'offline'
+              ? 'Static / Offline Mode · Gemini Live ASR & AI TTS need Node server · Saved WAV + ur-PK browser speech active'
+              : 'Checking Gemini server status...'}
+          </p>
+        </div>
       </div>
+
+      {(serverStatus === 'offline' || serverStatus === 'missing_key') && (
+        <div className="rounded-2xl bg-[#EFE9DC]/65 border border-[#DDD4C1] px-4 py-3 flex items-start gap-2.5 text-xs text-[#2B241D]">
+          <AlertTriangle className="w-4 h-4 text-[#C86D3B] shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              {serverStatus === 'offline'
+                ? 'Static / Offline Mode — Gemini Live Transcription & Batch TTS Unavailable'
+                : 'Gemini Server Key Missing — Using Local Audio & Embedded Phonetics'}
+            </p>
+            <p className="text-[11px] text-[#6E6256] leading-relaxed">
+              Live microphone ASR (including Urdu &amp; English speech transcripts) and Gemini TTS synthesis require the Node backend with <span className="font-mono">GEMINI_API_KEY</span>.
+              In static or offline deployments (such as GitHub Pages), saved IndexedDB WAV clips, uploaded ZIP packs, <span className="font-mono">ur-PK</span>/<span className="font-mono">en-US</span> Web Speech fallback, and each item&apos;s embedded <span className="font-mono">phonicsPrompt</span> &amp; gloss work locally without extra downloads.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ==================================================================== */}
       {/* MODE 1: GEMINI LIVE REAL-TIME VOICE BATCH CAPTURE                    */}
@@ -940,7 +1279,17 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
                         : ''}
                     </p>
                     <p className="text-xs text-[#6E6256]">
-                      Say aloud: <strong>{currentLiveItem.phonicsPrompt}</strong>
+                      Say aloud:{' '}
+                      <strong>
+                        {currentLiveItem.language === 'ur' &&
+                        currentLiveItem.moduleType === 'alphabet'
+                          ? ensureSpelledUrduAlphabetPrompt(
+                              currentLiveItem.symbol,
+                              currentLiveItem.label,
+                              currentLiveItem.phonicsPrompt
+                            )
+                          : currentLiveItem.phonicsPrompt}
+                      </strong>
                     </p>
                   </div>
                 </div>
@@ -1042,18 +1391,24 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 text-xs">
                     <div className="rounded-xl bg-white border border-[#DDD4C1] p-2.5 min-h-[58px]">
                       <p className="text-[10px] font-bold text-[#6E6256] mb-1">
-                        Your Live Transcript
+                        Your Live Transcript · Server Gemini ASR (EN / UR)
                       </p>
                       <p className="text-[#2B241D]">
-                        {liveInputTranscript || 'Speak the letter or word aloud once connected...'}
+                        {liveInputTranscript ||
+                          (serverStatus === 'connected'
+                            ? 'Speak the letter or word aloud once connected...'
+                            : 'Offline / static fallback: relies on embedded phonics prompt & gloss above (live ASR offline).')}
                       </p>
                     </div>
                     <div className="rounded-xl bg-white border border-[#DDD4C1] p-2.5 min-h-[58px]">
                       <p className="text-[10px] font-bold text-[#2F5D8C] mb-1">
-                        Gemini Live Producer
+                        Gemini Live Producer · Online Only
                       </p>
                       <p className="text-[#2B241D]">
-                        {liveOutputTranscript || 'Ready to guide your batch capture session.'}
+                        {liveOutputTranscript ||
+                          (serverStatus === 'connected'
+                            ? 'Ready to guide your batch capture session.'
+                            : 'Local WAV mic capture & saved IndexedDB playback stay available offline.')}
                       </p>
                     </div>
                   </div>
@@ -1082,39 +1437,8 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
               </p>
             </div>
 
-            <div className="space-y-3">
-              <label className="block space-y-1 text-xs font-semibold text-[#2B241D]">
-                <span>Voice Persona</span>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={ttsVoice}
-                    disabled={isBatchRunning}
-                    onChange={(e) => setTtsVoice(e.target.value)}
-                    className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs font-semibold text-[#2B241D]"
-                  >
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.display_name || v.id}
-                        {v.description ? ` — ${v.description}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={testingVoice}
-                    onClick={() => void handleTestVoiceSample()}
-                    className="min-h-[38px] px-3 rounded-lg bg-[#EFE9DC] hover:bg-[#E6DEC8] border border-[#DDD4C1] text-xs font-semibold text-[#2B241D] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45"
-                  >
-                    {testingVoice ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5 text-[#2F5D8C]" />
-                    )}
-                    <span>Test Voice</span>
-                  </button>
-                </div>
-              </label>
-
+            <div className="space-y-4">
+              {/* Spoken Prompt Source */}
               <label className="block space-y-1 text-xs font-semibold text-[#2B241D]">
                 <span>Spoken Text Source</span>
                 <select
@@ -1123,22 +1447,140 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
                   onChange={(e) => setPromptSource(e.target.value as PromptSourceMode)}
                   className="w-full min-h-[38px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs text-[#2B241D]"
                 >
-                  <option value="phonics">Phonics Prompt (e.g. &ldquo;A is for Apple&rdquo;)</option>
-                  <option value="symbol_label">Symbol + Label (e.g. &ldquo;ا. انار&rdquo;)</option>
+                  <option value="phonics">
+                    Phonics Prompt (e.g. &ldquo;بے! بے سے بنتی ہے بلی۔&rdquo;)
+                  </option>
+                  <option value="symbol_label">
+                    Symbol + Label (Auto Qaida: &ldquo;بے! بے سے بنتی ہے بلی۔&rdquo;)
+                  </option>
                   <option value="label_only">Word / Label Only</option>
+                  <option value="custom_rows">Custom Per-Row Dialogue (Inline Editor)</option>
+                  <option value="bulk_paste">Bulk Paste &amp; Presets Dropdown</option>
                 </select>
               </label>
 
-              <label className="block space-y-1 text-xs font-semibold text-[#2B241D]">
-                <span>Delivery Style Direction</span>
-                <textarea
-                  rows={2}
-                  disabled={isBatchRunning}
-                  value={ttsStyle}
-                  onChange={(e) => setTtsStyle(e.target.value)}
-                  className="w-full p-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs text-[#2B241D]"
-                />
-              </label>
+              {/* Urdu Persona & Voice Router Section */}
+              <div className="pt-3 border-t border-[#EFE9DC] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2B241D]">Urdu Voice &amp; Persona (ur-PK)</p>
+                    <p className="text-[11px] text-[#6E6256]">{activeUrduPersona.summary}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testingLang !== null}
+                    onClick={() => void handleTestVoiceSample('ur')}
+                    className="min-h-[34px] px-3 rounded-lg bg-[#EFE9DC] hover:bg-[#E6DEC8] border border-[#DDD4C1] text-xs font-semibold text-[#2B241D] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 shrink-0"
+                  >
+                    {testingLang === 'ur' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#3E7B5E]" />
+                    )}
+                    <span>Test Urdu</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                    <span>Urdu Persona Preset</span>
+                    <select
+                      value={urduPersonaId}
+                      disabled={isBatchRunning}
+                      onChange={(e) => handleSelectUrduPersona(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs font-semibold text-[#2B241D]"
+                    >
+                      {URDU_VOICE_PERSONAS.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                    <span>Urdu Voice Speaker</span>
+                    <select
+                      value={urduVoice}
+                      disabled={isBatchRunning}
+                      onChange={(e) => setUrduVoice(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs font-semibold text-[#2B241D]"
+                    >
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.display_name || v.id}
+                          {v.gender ? ` (${v.gender})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                  <span>
+                    Urdu Persona Direction{' '}
+                    {urduModelTier === 'design' ? '· Flash TTS Voice Design' : '· Flash Lite TTS'}
+                  </span>
+                  <textarea
+                    rows={2}
+                    disabled={isBatchRunning}
+                    value={urduStyle}
+                    onChange={(e) => setUrduStyle(e.target.value)}
+                    className="w-full p-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs text-[#2B241D]"
+                  />
+                </label>
+              </div>
+
+              {/* English Voice & Style Section */}
+              <div className="pt-3 border-t border-[#EFE9DC] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2B241D]">English Voice &amp; Style (en-US)</p>
+                    <p className="text-[11px] text-[#6E6256]">Used automatically for English items</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={testingLang !== null}
+                    onClick={() => void handleTestVoiceSample('en')}
+                    className="min-h-[34px] px-3 rounded-lg bg-[#EFE9DC] hover:bg-[#E6DEC8] border border-[#DDD4C1] text-xs font-semibold text-[#2B241D] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-45 shrink-0"
+                  >
+                    {testingLang === 'en' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-[#2F5D8C]" />
+                    )}
+                    <span>Test English</span>
+                  </button>
+                </div>
+
+                <label className="block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                  <span>English Voice Speaker</span>
+                  <select
+                    value={ttsVoice}
+                    disabled={isBatchRunning}
+                    onChange={(e) => setTtsVoice(e.target.value)}
+                    className="w-full min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs font-semibold text-[#2B241D]"
+                  >
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.display_name || v.id}
+                        {v.description ? ` — ${v.description}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                  <span>English Delivery Direction</span>
+                  <textarea
+                    rows={2}
+                    disabled={isBatchRunning}
+                    value={ttsStyle}
+                    onChange={(e) => setTtsStyle(e.target.value)}
+                    className="w-full p-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs text-[#2B241D]"
+                  />
+                </label>
+              </div>
 
               <label className="flex items-center gap-2 text-xs text-[#2B241D] cursor-pointer pt-1">
                 <input
@@ -1192,7 +1634,7 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
 
               <div className="flex items-center gap-2">
                 {!isBatchRunning ? (
-                  <button
+                    <button
                     type="button"
                     disabled={isReadOnly || ttsTargetQueue.length === 0}
                     onClick={() => void handleRunBatchTts()}
@@ -1201,7 +1643,14 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
                     <Wand2 className="w-4 h-4" />
                     <span>
                       Generate {ttsTargetQueue.length}{' '}
-                      {ttsTargetQueue.length === 1 ? 'Clip' : 'Clips'} with Gemini TTS
+                      {selectedItemIds.size > 0
+                        ? ttsTargetQueue.length === 1
+                          ? 'Selected Clip'
+                          : 'Selected Clips'
+                        : ttsTargetQueue.length === 1
+                        ? 'Clip'
+                        : 'Clips'}{' '}
+                      with Gemini TTS
                     </span>
                   </button>
                 ) : (
@@ -1218,120 +1667,359 @@ export const GeminiAudioBatchPanel: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Right Subset Queue & Individual Item Triggers */}
+          {/* Right Subset Queue, Dialogue Composer & Individual Item Triggers */}
           <div className="lg:col-span-7 bg-[#FBF9F5] border border-[#DDD4C1] rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#DDD4C1] bg-[#EFE9DC]/60 flex items-center justify-between gap-2">
-              <span className="font-display text-xs font-bold text-[#2B241D]">
-                Subset TTS Queue ({filteredItems.length} items · {ttsTargetQueue.length} queued)
-              </span>
-              <span className="text-[11px] font-mono text-[#6E6256] tabular-nums">
-                Voice: {ttsVoice}
-              </span>
+            <div className="px-4 py-3 border-b border-[#DDD4C1] bg-[#EFE9DC]/60 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-display text-xs font-bold text-[#2B241D] tabular-nums">
+                  Subset TTS Queue ({filteredItems.length} items · {ttsTargetQueue.length} queued
+                  {selectedItemIds.size > 0 ? ` · ${selectedItemIds.size} checked` : ''})
+                </span>
+                <span className="text-[11px] font-mono text-[#6E6256] tabular-nums">
+                  EN: {ttsVoice} · UR: {urduVoice}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedItemIds(new Set(filteredItems.map((i) => i.id)))}
+                  className="px-2 py-1 rounded-md border border-[#DDD4C1] bg-white hover:bg-[#EFE9DC] font-semibold text-[#2B241D] cursor-pointer whitespace-nowrap"
+                >
+                  Check All
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedItemIds(
+                      new Set(filteredItems.filter((i) => i.language === 'ur').map((i) => i.id))
+                    )
+                  }
+                  className="px-2 py-1 rounded-md border border-[#DDD4C1] bg-white hover:bg-[#EFE9DC] font-semibold text-[#2B241D] cursor-pointer whitespace-nowrap"
+                >
+                  Check Urdu
+                </button>
+                {selectedItemIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedItemIds(new Set())}
+                    className="px-2 py-1 rounded-md border border-[#DDD4C1] bg-white hover:bg-[#EFE9DC] font-semibold text-[#6E6256] cursor-pointer whitespace-nowrap"
+                  >
+                    Clear ({selectedItemIds.size})
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="max-h-[520px] overflow-y-auto divide-y divide-[#DDD4C1]/65">
+            {/* Bulk Paste & Presets Dropdown Composer */}
+            {promptSource === 'bulk_paste' && (
+              <div className="px-4 py-3.5 border-b border-[#DDD4C1] bg-[#EFE9DC]/35 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2B241D]">
+                      Bulk Paste &amp; Dialogue Presets Dropdown
+                    </p>
+                    <p className="text-[11px] text-[#6E6256]">
+                      Applies to {selectedItemIds.size > 0 ? `${selectedItemIds.size} checked` : `all ${filteredItems.length} visible`} items and saves directly into shared Child Mode phonicsPrompt.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLoadTargetIntoPasteBox}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-[#DDD4C1] bg-white hover:bg-[#EFE9DC] text-[11px] font-semibold text-[#2B241D] cursor-pointer whitespace-nowrap"
+                  >
+                    Load Target Rows into Editor
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <label className="sm:col-span-8 block space-y-1 text-[11px] font-semibold text-[#6E6256]">
+                    <span>Dialogue Preset Script</span>
+                    <select
+                      value={selectedPresetId}
+                      disabled={isApplyingBatchPrompts || isBatchRunning}
+                      onChange={(e) => setSelectedPresetId(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs font-semibold text-[#2B241D]"
+                    >
+                      {DIALOGUE_SCRIPT_PRESETS.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={isReadOnly || isApplyingBatchPrompts || isBatchRunning}
+                    onClick={() => void handleApplyPresetToTarget()}
+                    className="sm:col-span-4 min-h-[36px] px-3 rounded-lg bg-[#2F5D8C] hover:bg-[#254B72] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                  >
+                    {isApplyingBatchPrompts ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Check className="w-3.5 h-3.5" />
+                    )}
+                    <span>Apply Preset &amp; Save</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[#6E6256]">{activeDialoguePreset.description}</p>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-[#2B241D]">
+                      Paste Custom Dialogue Lines (one per line, or{' '}
+                      <span className="font-mono">ب | بے! بے سے بنتی ہے بلی۔</span>)
+                    </span>
+                    <span className="font-mono tabular-nums text-[#6E6256]">
+                      {parsedBulkPaste.matches.length} matched
+                      {parsedBulkPaste.unmatchedLines.length > 0
+                        ? ` · ${parsedBulkPaste.unmatchedLines.length} extra`
+                        : ''}
+                    </span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    dir="auto"
+                    disabled={isReadOnly || isApplyingBatchPrompts}
+                    value={bulkPasteText}
+                    onChange={(e) => setBulkPasteText(e.target.value)}
+                    placeholder={`ب | بے! بے سے بنتی ہے بلی۔\nپ | پے! پے سے بنتی ہے پتنگ۔\nت | تے! تے سے بنتی ہے تتلی۔`}
+                    className="w-full p-2.5 rounded-lg bg-white border border-[#DDD4C1] text-xs text-[#2B241D] leading-relaxed"
+                  />
+                  {parsedBulkPaste.matches.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-[#6E6256] truncate max-w-[360px]">
+                        Next: {parsedBulkPaste.matches[0].item.symbol} →{' '}
+                        {parsedBulkPaste.matches[0].dialogue}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isReadOnly || isApplyingBatchPrompts}
+                        onClick={() => void handleApplyBulkPaste()}
+                        className="min-h-[34px] px-3 rounded-lg bg-[#3E7B5E] hover:bg-[#32644C] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>
+                          Apply {parsedBulkPaste.matches.length} Pasted{' '}
+                          {parsedBulkPaste.matches.length === 1 ? 'Dialogue' : 'Dialogues'} &amp; Save
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {dialogueNotice && (
+              <div className="px-4 py-2 border-b border-[#DDD4C1] bg-[#3E7B5E]/10 text-[11px] font-semibold text-[#3E7B5E] flex items-center justify-between gap-2">
+                <span>{dialogueNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setDialogueNotice(null)}
+                  className="text-[#6E6256] hover:text-[#2B241D] cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            <div className="max-h-[540px] overflow-y-auto divide-y divide-[#DDD4C1]/65">
               {filteredItems.map((item) => {
                 const asset = audioAssetMap.get(item.id);
                 const status = rowStatusMap[item.id];
                 const isGenerating = activeTtsItemId === item.id;
                 const isUrdu = item.language === 'ur';
-                const speechText = buildItemSpeechText(item, promptSource);
+                const isUrduAlpha = isUrdu && item.moduleType === 'alphabet';
+                const speechText = buildItemSpeechText(item, promptSource, rowDraftPrompts);
+                const isChecked = selectedItemIds.has(item.id);
+                const isEditingRow =
+                  promptSource === 'custom_rows' || expandedEditIds.has(item.id);
+                const draftValue = rowDraftPrompts[item.id] ?? speechText;
+                const savedSpeech = buildItemSpeechText(item, 'phonics');
+                const isDirty = draftValue.trim() !== savedSpeech.trim();
+                const currentVerbChoice = detectUrduVerbForm(draftValue);
 
                 return (
                   <div
                     key={item.id}
-                    className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs ${
-                      isGenerating ? 'bg-[#2F5D8C]/10' : 'bg-white'
+                    className={`px-3.5 py-2.5 space-y-2 text-xs ${
+                      isGenerating ? 'bg-[#2F5D8C]/10' : isChecked ? 'bg-[#EFE9DC]/45' : 'bg-white'
                     }`}
                   >
-                    <div className="min-w-0 flex items-center gap-2.5">
-                      <span
-                        dir={isUrdu ? 'rtl' : 'ltr'}
-                        className={`shrink-0 ${
-                          isUrdu
-                            ? 'font-urdu-tight text-lg leading-[1.9] text-[#2B241D]'
-                            : 'font-display text-sm font-bold text-[#2B241D]'
-                        }`}
-                      >
-                        {item.symbol}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-mono text-[11px] text-[#6E6256] truncate">{item.id}</p>
-                        <p className="text-[11px] text-[#2B241D] truncate">{speechText}</p>
-                        {status?.state === 'error' && status.message && (
-                          <p className="text-[10px] font-semibold text-[#B83B2E] truncate">
-                            {status.message}
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => handleToggleRowSelect(item.id)}
+                          aria-label={`Select ${item.id}`}
+                          className="accent-[#2F5D8C] shrink-0 cursor-pointer"
+                        />
+                        <span
+                          dir={isUrdu ? 'rtl' : 'ltr'}
+                          className={`shrink-0 ${
+                            isUrdu
+                              ? 'font-urdu-tight text-lg leading-[1.9] text-[#2B241D]'
+                              : 'font-display text-sm font-bold text-[#2B241D]'
+                          }`}
+                        >
+                          {item.symbol}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] text-[#6E6256] truncate">
+                            {isUrdu ? 'UR' : 'EN'} · {item.id}
                           </p>
+                          <p
+                            dir={isUrdu ? 'rtl' : 'ltr'}
+                            className="text-[11px] text-[#2B241D] truncate"
+                          >
+                            {speechText}
+                          </p>
+                          {status?.state === 'error' && status.message && (
+                            <p className="text-[10px] font-semibold text-[#B83B2E] truncate">
+                              {status.message}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isUrduAlpha && !isReadOnly && (
+                          <select
+                            aria-label={`Urdu verb form for ${item.symbol}`}
+                            value={currentVerbChoice}
+                            disabled={isBatchRunning || savingPromptId === item.id}
+                            onChange={(e) =>
+                              void handleChangeUrduRowVerb(
+                                item,
+                                e.target.value as UrduVerbForm | 'custom'
+                              )
+                            }
+                            className="h-7 px-1.5 rounded-md border border-[#DDD4C1] bg-[#F7F4EE] text-[11px] font-semibold text-[#2B241D] cursor-pointer"
+                          >
+                            <option value="banta">{URDU_VERB_PHRASES.banta.label}</option>
+                            <option value="banti">{URDU_VERB_PHRASES.banti.label}</option>
+                            <option value="bante">{URDU_VERB_PHRASES.bante.label}</option>
+                            <option value="custom">Custom text</option>
+                          </select>
+                        )}
+
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleInlineEditor(item)}
+                            title="Edit dialogue text for this item"
+                            className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                              isEditingRow
+                                ? 'border-[#2F5D8C] bg-[#2F5D8C]/10 text-[#2F5D8C]'
+                                : 'border-[#DDD4C1] bg-[#F7F4EE] text-[#6E6256] hover:text-[#2B241D]'
+                            }`}
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+
+                        {isGenerating ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F5D8C]">
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Generating...</span>
+                          </span>
+                        ) : (
+                          <>
+                            {asset && (
+                              <button
+                                type="button"
+                                onClick={() => void audioService.playLearningItem(item)}
+                                title={`Play ${asset.fileName}`}
+                                className="h-7 px-2 rounded-md border border-[#3E7B5E]/40 bg-[#3E7B5E]/10 text-[#3E7B5E] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Volume2 className="w-3 h-3" />
+                                <span>{asset.source === 'ai_tts' ? 'AI TTS' : 'Clip'}</span>
+                              </button>
+                            )}
+
+                            {!isReadOnly && (
+                              <button
+                                type="button"
+                                disabled={isBatchRunning}
+                                onClick={async () => {
+                                  setActiveTtsItemId(item.id);
+                                  setTtsGlobalError(null);
+                                  try {
+                                    await generateSingleTtsItem(item);
+                                    setRowStatusMap((prev) => ({
+                                      ...prev,
+                                      [item.id]: { state: 'done' },
+                                    }));
+                                  } catch (err) {
+                                    const msg =
+                                      err instanceof Error ? err.message : 'TTS generation failed';
+                                    setRowStatusMap((prev) => ({
+                                      ...prev,
+                                      [item.id]: { state: 'error', message: msg },
+                                    }));
+                                  } finally {
+                                    setActiveTtsItemId(null);
+                                  }
+                                }}
+                                title="Generate or regenerate this item with Gemini TTS"
+                                className="h-7 px-2 rounded-md border border-[#DDD4C1] bg-[#F7F4EE] hover:bg-[#EFE9DC] text-[11px] font-semibold text-[#2F5D8C] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>{asset ? 'Regen' : 'Generate'}</span>
+                              </button>
+                            )}
+
+                            {asset && !isReadOnly && (
+                              <button
+                                type="button"
+                                disabled={isBatchRunning}
+                                onClick={() => onDeleteAudioAsset(item.id)}
+                                title="Delete custom audio"
+                                className="w-7 h-7 rounded-md border border-[#DDD4C1] flex items-center justify-center text-[#6E6256] hover:text-[#B83B2E] cursor-pointer disabled:opacity-40"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isGenerating ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2F5D8C]">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Generating...</span>
-                        </span>
-                      ) : (
-                        <>
-                          {asset && (
-                            <button
-                              type="button"
-                              onClick={() => void audioService.playLearningItem(item)}
-                              title={`Play ${asset.fileName}`}
-                              className="h-7 px-2 rounded-md border border-[#3E7B5E]/40 bg-[#3E7B5E]/10 text-[#3E7B5E] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Volume2 className="w-3 h-3" />
-                              <span>{asset.source === 'ai_tts' ? 'AI TTS' : 'Clip'}</span>
-                            </button>
+                    {/* Inline Custom Dialogue Editor */}
+                    {isEditingRow && !isReadOnly && (
+                      <div className="pl-6 flex flex-wrap sm:flex-nowrap items-center gap-2">
+                        <input
+                          type="text"
+                          dir="auto"
+                          disabled={isBatchRunning || savingPromptId === item.id}
+                          value={draftValue}
+                          onChange={(e) =>
+                            setRowDraftPrompts((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Type custom Urdu or English dialogue..."
+                          className="flex-1 min-w-[200px] h-8 px-2.5 rounded-lg border border-[#DDD4C1] bg-white text-xs text-[#2B241D]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!isDirty || savingPromptId === item.id}
+                          onClick={() => void handleSaveSingleRowDialogue(item)}
+                          className="h-8 px-3 rounded-lg bg-[#3E7B5E] hover:bg-[#32644C] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                        >
+                          {savingPromptId === item.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Check className="w-3 h-3" />
                           )}
-
-                          {!isReadOnly && (
-                            <button
-                              type="button"
-                              disabled={isBatchRunning}
-                              onClick={async () => {
-                                setActiveTtsItemId(item.id);
-                                setTtsGlobalError(null);
-                                try {
-                                  await generateSingleTtsItem(item);
-                                  setRowStatusMap((prev) => ({
-                                    ...prev,
-                                    [item.id]: { state: 'done' },
-                                  }));
-                                } catch (err) {
-                                  const msg =
-                                    err instanceof Error ? err.message : 'TTS generation failed';
-                                  setRowStatusMap((prev) => ({
-                                    ...prev,
-                                    [item.id]: { state: 'error', message: msg },
-                                  }));
-                                } finally {
-                                  setActiveTtsItemId(null);
-                                }
-                              }}
-                              title="Generate or regenerate this item with Gemini TTS"
-                              className="h-7 px-2 rounded-md border border-[#DDD4C1] bg-[#F7F4EE] hover:bg-[#EFE9DC] text-[11px] font-semibold text-[#2F5D8C] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              <span>{asset ? 'Regen' : 'Generate'}</span>
-                            </button>
-                          )}
-
-                          {asset && !isReadOnly && (
-                            <button
-                              type="button"
-                              disabled={isBatchRunning}
-                              onClick={() => onDeleteAudioAsset(item.id)}
-                              title="Delete custom audio"
-                              className="w-7 h-7 rounded-md border border-[#DDD4C1] flex items-center justify-center text-[#6E6256] hover:text-[#B83B2E] cursor-pointer disabled:opacity-40"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                          <span>{isDirty ? 'Save Dialogue' : 'Saved'}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

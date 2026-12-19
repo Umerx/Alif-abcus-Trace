@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { CheckCircle2, Lock, X } from 'lucide-react';
 import {
+  AnimationStyleId,
   AppSettings,
   AudioAssetRecord,
   AudioAssetSource,
@@ -13,6 +14,7 @@ import {
   LearningItem,
   ThemeId,
   TracePath,
+  TraceSaveStatus,
   TraceStroke,
 } from './types/curriculum';
 import {
@@ -25,6 +27,11 @@ import {
 import { DEFAULT_SETTINGS } from './services/database';
 import { audioService } from './services/audioService';
 import { applyThemeAttribute } from './services/canvasThemeSync';
+import {
+  applyAnimationAttribute,
+  getViewTransition,
+  normalizeAnimationStyle,
+} from './services/animationPresets';
 import { loadThemePreference, saveThemePreference } from './services/themeDb';
 import { triggerBlobDownload, triggerTextDownload } from './services/driftExportService';
 import { buildEmptyTracePath } from './services/studioDiagnostics';
@@ -82,6 +89,7 @@ export default function App() {
   const [pinModalPurpose, setPinModalPurpose] = useState<PinModalPurpose>(null);
   const [showLauncherModal, setShowLauncherModal] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [traceSaveStatus, setTraceSaveStatus] = useState<TraceSaveStatus>({ state: 'idle' });
 
   const [copiedStrokeClipboard, setCopiedStrokeClipboard] = useState<{
     sourceItemId: string;
@@ -122,6 +130,12 @@ export default function App() {
     applyThemeAttribute(themeId);
   }, [themeId]);
 
+  const animationStyle: AnimationStyleId = normalizeAnimationStyle(settings.animationStyle);
+
+  useEffect(() => {
+    applyAnimationAttribute(animationStyle);
+  }, [animationStyle]);
+
   useEffect(() => {
     let mounted = true;
     Promise.all([curriculumRepository.initialize(), loadThemePreference()])
@@ -133,6 +147,7 @@ export default function App() {
         setSettings(snapshot.settings);
         setThemeId(savedTheme);
         applyThemeAttribute(savedTheme);
+        applyAnimationAttribute(normalizeAnimationStyle(snapshot.settings.animationStyle));
         audioService.setSoundEnabled(snapshot.settings.soundEnabled);
         setLoading(false);
       })
@@ -262,6 +277,15 @@ export default function App() {
     [settings, handleUpdateSettings]
   );
 
+  const handleChangeAnimationStyle = useCallback(
+    (nextStyle: AnimationStyleId) => {
+      audioService.playWoodTap(3);
+      applyAnimationAttribute(nextStyle);
+      handleUpdateSettings({ ...settings, animationStyle: nextStyle });
+    },
+    [settings, handleUpdateSettings]
+  );
+
   const handleToggleSound = useCallback(() => {
     const next = !settings.soundEnabled;
     handleUpdateSettings({ ...settings, soundEnabled: next });
@@ -278,13 +302,16 @@ export default function App() {
       kidTemplate: KidTemplateId;
       preferredLanguage: DisplayLanguageMode;
       themeId: ThemeId;
+      animationStyle: AnimationStyleId;
       controlsLocked: boolean;
     }) => {
       handleChangeTheme(selection.themeId);
+      applyAnimationAttribute(selection.animationStyle);
       handleUpdateSettings({
         ...settings,
         kidTemplate: selection.kidTemplate,
         preferredLanguage: selection.preferredLanguage,
+        animationStyle: selection.animationStyle,
         controlsLocked: selection.controlsLocked,
         hasCompletedLauncher: true,
       });
@@ -361,11 +388,17 @@ export default function App() {
   const handleUpdateItem = useCallback(
     async (nextItem: LearningItem) => {
       if (activeProfile.id === BASE_SEED_PROFILE_ID) return;
-      const nextProfiles = await curriculumRepository.saveItemInProfile(
-        activeProfile.id,
-        nextItem
-      );
-      setProfiles(nextProfiles);
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.saveItemInProfile(
+          activeProfile.id,
+          nextItem
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
     },
     [activeProfile.id]
   );
@@ -373,11 +406,17 @@ export default function App() {
   const handleUpdateTrace = useCallback(
     async (nextTrace: TracePath) => {
       if (activeProfile.id === BASE_SEED_PROFILE_ID) return;
-      const nextProfiles = await curriculumRepository.saveTraceInProfile(
-        activeProfile.id,
-        nextTrace
-      );
-      setProfiles(nextProfiles);
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.saveTraceInProfile(
+          activeProfile.id,
+          nextTrace
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
     },
     [activeProfile.id]
   );
@@ -385,13 +424,19 @@ export default function App() {
   const handleApplyRawSingleJson = useCallback(
     async (nextItem: LearningItem, nextTrace: TracePath) => {
       if (activeProfile.id === BASE_SEED_PROFILE_ID) return;
-      const nextProfiles = await curriculumRepository.saveItemAndTraceInProfile(
-        activeProfile.id,
-        nextItem,
-        nextTrace
-      );
-      setProfiles(nextProfiles);
-      showToast(`Updated "${nextItem.symbol}" inside "${activeProfile.name}".`);
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.saveItemAndTraceInProfile(
+          activeProfile.id,
+          nextItem,
+          nextTrace
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+        showToast(`Updated "${nextItem.symbol}" inside "${activeProfile.name}".`);
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
     },
     [activeProfile.id, activeProfile.name, showToast]
   );
@@ -511,17 +556,23 @@ export default function App() {
       }
     ) => {
       if (activeProfile.id === BASE_SEED_PROFILE_ID) return;
-      const nextProfiles = await curriculumRepository.batchApplyTraceRules(
-        activeProfile.id,
-        targetItemIds,
-        options
-      );
-      setProfiles(nextProfiles);
-      showToast(
-        options.applyAsProfileDefault
-          ? `Updated default width/tolerance for "${activeProfile.name}".`
-          : `Applied trace rules to ${targetItemIds.length} items.`
-      );
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.batchApplyTraceRules(
+          activeProfile.id,
+          targetItemIds,
+          options
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+        showToast(
+          options.applyAsProfileDefault
+            ? `Updated default width/tolerance for "${activeProfile.name}".`
+            : `Applied trace rules to ${targetItemIds.length} items.`
+        );
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
     },
     [activeProfile.id, activeProfile.name, showToast]
   );
@@ -532,19 +583,46 @@ export default function App() {
       mode: 'restore_base_strokes' | 'copy_letter_strokes_to_words'
     ) => {
       if (activeProfile.id === BASE_SEED_PROFILE_ID) return;
-      const nextProfiles = await curriculumRepository.batchCopyBaseGeometry(
-        activeProfile.id,
-        targetItemIds,
-        mode
-      );
-      setProfiles(nextProfiles);
-      showToast(
-        mode === 'restore_base_strokes'
-          ? `Restored Base Seed stroke paths for ${targetItemIds.length} items.`
-          : `Copied linked letter strokes into ${targetItemIds.length} word entries.`
-      );
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.batchCopyBaseGeometry(
+          activeProfile.id,
+          targetItemIds,
+          mode
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+        showToast(
+          mode === 'restore_base_strokes'
+            ? `Restored Base Seed stroke paths for ${targetItemIds.length} items.`
+            : `Copied linked letter strokes into ${targetItemIds.length} word entries.`
+        );
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
     },
     [activeProfile.id, showToast]
+  );
+
+  const handleBatchUpdatePrompts = useCallback(
+    async (updates: Array<{ itemId: string; phonicsPrompt: string }>) => {
+      if (activeProfile.id === BASE_SEED_PROFILE_ID || updates.length === 0) return;
+      setTraceSaveStatus((prev) => ({ ...prev, state: 'saving' }));
+      try {
+        const nextProfiles = await curriculumRepository.batchUpdateItemPrompts(
+          activeProfile.id,
+          updates
+        );
+        setProfiles(nextProfiles);
+        setTraceSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+        showToast(
+          `Saved ${updates.length} custom ${updates.length === 1 ? 'dialogue' : 'dialogues'} to "${activeProfile.name}".`
+        );
+      } catch {
+        setTraceSaveStatus((prev) => ({ ...prev, state: 'error' }));
+      }
+    },
+    [activeProfile.id, activeProfile.name, showToast]
   );
 
   const handleCopyStrokeToClipboard = useCallback(
@@ -636,7 +714,7 @@ export default function App() {
   const controlsLocked = Boolean(settings.controlsLocked);
 
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={animationStyle === 'calm' ? 'always' : 'user'}>
       {toast && (
         <div className="fixed bottom-4 right-4 z-[60] bg-[#2B241D] text-[#FBF9F5] border border-[#DDD4C1]/30 rounded-xl px-4 py-2.5 shadow-md flex items-center gap-2.5 text-xs font-medium">
           <CheckCircle2 className="w-4 h-4 text-[#74C69D] shrink-0" />
@@ -666,6 +744,7 @@ export default function App() {
           traceByItemMap={traceByItemMap}
           copiedStrokeClipboard={copiedStrokeClipboard}
           initialSelectedItemId={pendingTraceItemId}
+          traceSaveStatus={traceSaveStatus}
           onSelectProfile={handleSelectProfile}
           onSubmitNewOrCloneProfile={handleSubmitNewOrCloneProfile}
           onUpdateProfileSettings={handleUpdateProfileSettings}
@@ -682,6 +761,7 @@ export default function App() {
           onDeleteAudioAsset={handleDeleteAudioAsset}
           onBatchApplyTraceRules={handleBatchApplyTraceRules}
           onBatchCopyBaseGeometry={handleBatchCopyBaseGeometry}
+          onBatchUpdatePrompts={handleBatchUpdatePrompts}
           onCopyStrokeToClipboard={handleCopyStrokeToClipboard}
           onBuildExportBundle={handleBuildExportBundle}
           onDownloadAllAudioClips={handleDownloadAllAudioClips}
@@ -690,6 +770,8 @@ export default function App() {
           onResetDefaults={handleResetDefaults}
           onUpdateSettings={handleUpdateSettings}
           onChangeTheme={handleChangeTheme}
+          animationStyle={animationStyle}
+          onChangeAnimationStyle={handleChangeAnimationStyle}
           onOpenLauncher={() => setShowLauncherModal(true)}
           onExitToKidsMode={() => setIsStudioOpen(false)}
           onNotify={showToast}
@@ -772,6 +854,8 @@ export default function App() {
                   onToggleSound={handleToggleSound}
                   themeId={themeId}
                   onChangeTheme={handleChangeTheme}
+                  animationStyle={animationStyle}
+                  onChangeAnimationStyle={handleChangeAnimationStyle}
                   controlsLocked={controlsLocked}
                   onLockControls={handleLockControls}
                   onRequestUnlockControls={() => setPinModalPurpose('unlock-controls')}
@@ -781,15 +865,26 @@ export default function App() {
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={`${childView}-${activeKidTemplate}-${activeProfile.id}`}
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    initial={
+                      animationStyle === 'calm'
+                        ? { opacity: 0 }
+                        : animationStyle === 'playful' || animationStyle === 'lively'
+                        ? { opacity: 0, y: 12, scale: 0.985 }
+                        : { opacity: 0, y: 8 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={
+                      animationStyle === 'calm'
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: -6, scale: 0.99 }
+                    }
+                    transition={getViewTransition(animationStyle)}
                   >
                     {childView === 'home' && (
                       <HomeDesk
                         languageMode={settings.preferredLanguage}
                         kidTemplate={activeKidTemplate}
+                        animationStyle={animationStyle}
                         items={items}
                         traces={traces}
                         onNavigate={handleNavClick}
@@ -799,6 +894,7 @@ export default function App() {
                       <AlphabetWordStudio
                         languageMode={settings.preferredLanguage}
                         kidTemplate={activeKidTemplate}
+                        animationStyle={animationStyle}
                         items={items}
                         onOpenTraceForItem={handleOpenTraceForItem}
                       />
@@ -832,6 +928,7 @@ export default function App() {
                       <CountingStudio
                         languageMode={settings.preferredLanguage}
                         kidTemplate={activeKidTemplate}
+                        animationStyle={animationStyle}
                         items={items}
                         onOpenTraceForItem={handleOpenTraceForItem}
                       />
@@ -887,6 +984,7 @@ export default function App() {
         initialTemplate={activeKidTemplate}
         initialLanguage={settings.preferredLanguage}
         initialTheme={themeId}
+        initialAnimation={animationStyle}
         initialLocked={controlsLocked}
         canDismiss={Boolean(settings.hasCompletedLauncher)}
         onConfirm={handleApplyLauncher}

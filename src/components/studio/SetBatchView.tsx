@@ -88,6 +88,10 @@ interface Props {
     targetItemIds: string[],
     mode: 'restore_base_strokes' | 'copy_letter_strokes_to_words'
   ) => Promise<void>;
+  onUpdateItem: (nextItem: LearningItem) => Promise<void>;
+  onBatchUpdatePrompts: (
+    updates: Array<{ itemId: string; phonicsPrompt: string }>
+  ) => Promise<void>;
   onJumpToSingleItem: (itemId: string) => void;
 }
 
@@ -113,6 +117,8 @@ export const SetBatchView: React.FC<Props> = ({
   onDeleteAudioAsset,
   onBatchApplyTraceRules,
   onBatchCopyBaseGeometry,
+  onUpdateItem,
+  onBatchUpdatePrompts,
   onJumpToSingleItem,
 }) => {
   const isReadOnly =
@@ -603,6 +609,8 @@ export const SetBatchView: React.FC<Props> = ({
           audioAssetMap={audioAssetMap}
           onSaveAudioAsset={onSaveAudioAsset}
           onDeleteAudioAsset={onDeleteAudioAsset}
+          onUpdateItem={onUpdateItem}
+          onBatchUpdatePrompts={onBatchUpdatePrompts}
         />
       )}
 

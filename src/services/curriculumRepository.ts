@@ -509,6 +509,58 @@ export class CurriculumRepository {
     });
   }
 
+  async batchUpdateItemPrompts(
+    profileId: string,
+    updates: Array<{ itemId: string; phonicsPrompt: string }>
+  ): Promise<CurriculumProfile[]> {
+    const profile = await localDb.getById<CurriculumProfile>(
+      STORES.CURRICULUM_PROFILES,
+      profileId
+    );
+    if (!profile) throw new Error(`Profile "${profileId}" not found.`);
+    if (updates.length === 0) return this.getAllProfiles();
+
+    const now = new Date().toISOString();
+    const nextOverrides = { ...profile.itemOverrides };
+    const nextAddedItems = [...profile.addedItems];
+
+    for (const { itemId, phonicsPrompt } of updates) {
+      const cleanPrompt = phonicsPrompt.trim();
+      if (!cleanPrompt) continue;
+
+      const seed = SEED_ITEM_MAP.get(itemId);
+      if (seed) {
+        const merged: LearningItem = {
+          ...seed,
+          ...(nextOverrides[itemId] ?? {}),
+          phonicsPrompt: cleanPrompt,
+          updatedAt: now,
+        };
+        const diff = computeSparseItemDiff(seed, merged);
+        if (diff) {
+          nextOverrides[itemId] = diff;
+        } else {
+          delete nextOverrides[itemId];
+        }
+      } else {
+        const idx = nextAddedItems.findIndex((i) => i.id === itemId);
+        if (idx >= 0) {
+          nextAddedItems[idx] = {
+            ...nextAddedItems[idx],
+            phonicsPrompt: cleanPrompt,
+            updatedAt: now,
+          };
+        }
+      }
+    }
+
+    return this.saveProfile({
+      ...profile,
+      itemOverrides: nextOverrides,
+      addedItems: nextAddedItems,
+    });
+  }
+
   async saveTraceInProfile(profileId: string, trace: TracePath): Promise<CurriculumProfile[]> {
     const profile = await localDb.getById<CurriculumProfile>(
       STORES.CURRICULUM_PROFILES,

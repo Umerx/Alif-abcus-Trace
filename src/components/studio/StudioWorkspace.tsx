@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { KeyRound, Palette } from 'lucide-react';
+import { KeyRound, Palette, Sparkles } from 'lucide-react';
 import {
+  AnimationStyleId,
   AppSettings,
   AudioAssetRecord,
   AudioAssetSource,
@@ -9,12 +10,14 @@ import {
   LearningItem,
   ThemeId,
   TracePath,
+  TraceSaveStatus,
   TraceStroke,
 } from '../../types/curriculum';
 import type { ItemLayerType } from '../../services/curriculumRepository';
 import { BASE_SEED_PROFILE_ID } from '../../services/curriculumRepository';
 import { buildEmptyTracePath } from '../../services/studioDiagnostics';
 import { THEME_OPTIONS } from '../../services/canvasThemeSync';
+import { ANIMATION_OPTIONS } from '../../services/animationPresets';
 import { TopStudioBar } from './TopStudioBar';
 import { StudioViewMode, WorkspaceSubBar } from './WorkspaceSubBar';
 import { ExplorerFilter, ExplorerSidebar } from './ExplorerSidebar';
@@ -33,6 +36,7 @@ interface Props {
   audioAssets: AudioAssetRecord[];
   settings: AppSettings;
   themeId: ThemeId;
+  animationStyle: AnimationStyleId;
   items: LearningItem[];
   traces: TracePath[];
   itemLayerMap: Map<string, ItemLayerType>;
@@ -40,6 +44,7 @@ interface Props {
   traceByItemMap: Map<string, TracePath>;
   copiedStrokeClipboard: { sourceItemId: string; stroke: TraceStroke } | null;
   initialSelectedItemId?: string | null;
+  traceSaveStatus?: TraceSaveStatus;
   onSelectProfile: (profileId: string) => void;
   onSubmitNewOrCloneProfile: (
     mode: 'new' | 'clone',
@@ -92,6 +97,9 @@ interface Props {
     targetItemIds: string[],
     mode: 'restore_base_strokes' | 'copy_letter_strokes_to_words'
   ) => Promise<void>;
+  onBatchUpdatePrompts: (
+    updates: Array<{ itemId: string; phonicsPrompt: string }>
+  ) => Promise<void>;
   onCopyStrokeToClipboard: (sourceItemId: string, stroke: TraceStroke) => void;
   onBuildExportBundle: (includeInlineAudio: boolean) => Promise<ExportBundle>;
   onDownloadAllAudioClips: () => void;
@@ -104,6 +112,7 @@ interface Props {
   onResetDefaults: () => Promise<void>;
   onUpdateSettings: (nextSettings: AppSettings) => void;
   onChangeTheme: (themeId: ThemeId) => void;
+  onChangeAnimationStyle: (style: AnimationStyleId) => void;
   onOpenLauncher: () => void;
   onExitToKidsMode: () => void;
   onNotify: (msg: string) => void;
@@ -115,6 +124,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   audioAssets,
   settings,
   themeId,
+  animationStyle,
   items,
   traces,
   itemLayerMap,
@@ -122,6 +132,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   traceByItemMap,
   copiedStrokeClipboard,
   initialSelectedItemId,
+  traceSaveStatus,
   onSelectProfile,
   onSubmitNewOrCloneProfile,
   onUpdateProfileSettings,
@@ -138,6 +149,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   onDeleteAudioAsset,
   onBatchApplyTraceRules,
   onBatchCopyBaseGeometry,
+  onBatchUpdatePrompts,
   onCopyStrokeToClipboard,
   onBuildExportBundle,
   onDownloadAllAudioClips,
@@ -146,6 +158,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   onResetDefaults,
   onUpdateSettings,
   onChangeTheme,
+  onChangeAnimationStyle,
   onOpenLauncher,
   onExitToKidsMode,
   onNotify,
@@ -274,6 +287,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                   copiedStrokeClipboard={copiedStrokeClipboard}
                   guideOpacity={settings.guideOpacity}
                   stageExpanded={leftPanelCollapsed || rightPanelCollapsed}
+                  traceSaveStatus={traceSaveStatus}
                   onChangeGuideOpacity={(opacity) =>
                     onUpdateSettings({ ...settings, guideOpacity: opacity })
                   }
@@ -334,6 +348,8 @@ export const StudioWorkspace: React.FC<Props> = ({
             onDeleteAudioAsset={onDeleteAudioAsset}
             onBatchApplyTraceRules={onBatchApplyTraceRules}
             onBatchCopyBaseGeometry={onBatchCopyBaseGeometry}
+            onUpdateItem={onUpdateItem}
+            onBatchUpdatePrompts={onBatchUpdatePrompts}
             onJumpToSingleItem={(id) => {
               setSelectedItemId(id);
               setViewMode('single');
@@ -373,30 +389,57 @@ export const StudioWorkspace: React.FC<Props> = ({
             {/* Quick Parent PIN & Child Theme Settings Card */}
             <div className="max-w-[1680px] mx-auto px-4 lg:px-6 pt-4">
               <div className="bg-[#FBF9F5] border border-[#DDD4C1] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B241D]">
-                    <Palette className="w-4 h-4 text-[#C86D3B]" />
-                    <span>Child Mode Theme:</span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B241D]">
+                      <Palette className="w-4 h-4 text-[#C86D3B]" />
+                      <span>Theme:</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {THEME_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeTheme(opt.id)}
+                          title={opt.label}
+                          className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                            themeId === opt.id
+                              ? 'bg-[#2B241D] text-white border-[#2B241D]'
+                              : 'bg-[#F7F4EE] text-[#2B241D] border-[#DDD4C1] hover:bg-[#EFE9DC]'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+                            style={{ backgroundColor: opt.swatches.accent }}
+                          />
+                          <span>{opt.shortLabel}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {THEME_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangeTheme(opt.id)}
-                        className={`min-h-[32px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                          themeId === opt.id
-                            ? 'bg-[#2B241D] text-white border-[#2B241D]'
-                            : 'bg-[#F7F4EE] text-[#2B241D] border-[#DDD4C1] hover:bg-[#EFE9DC]'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full border border-white/40"
-                          style={{ backgroundColor: opt.swatches.accent }}
-                        />
-                        <span>{opt.shortLabel}</span>
-                      </button>
-                    ))}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#2B241D]">
+                      <Sparkles className="w-4 h-4 text-[#2F5D8C]" />
+                      <span>Motion:</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {ANIMATION_OPTIONS.map((anim) => (
+                        <button
+                          key={anim.id}
+                          type="button"
+                          onClick={() => onChangeAnimationStyle(anim.id)}
+                          title={anim.description}
+                          className={`min-h-[32px] px-2.5 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                            animationStyle === anim.id
+                              ? 'bg-[#2F5D8C] text-white border-[#2F5D8C]'
+                              : 'bg-[#F7F4EE] text-[#2B241D] border-[#DDD4C1] hover:bg-[#EFE9DC]'
+                          }`}
+                        >
+                          {anim.shortLabel}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 

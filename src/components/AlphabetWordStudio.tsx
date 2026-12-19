@@ -10,18 +10,26 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  AnimationStyleId,
   DisplayLanguageMode,
   KidTemplateId,
   LearningItem,
   ModuleType,
   WordThemeCategory,
 } from '../types/curriculum';
+import {
+  getCardEnterTransition,
+  getInteractiveMotionProps,
+  getViewTransition,
+} from '../services/animationPresets';
 import { audioService } from '../services/audioService';
+import { getUrduLetterSpokenName } from '../data/urduPhonics';
 import { MontessoriIllustration } from './MontessoriIllustration';
 
 interface Props {
   languageMode: DisplayLanguageMode;
   kidTemplate: KidTemplateId;
+  animationStyle?: AnimationStyleId;
   items: LearningItem[];
   onOpenTraceForItem: (item: LearningItem) => void;
 }
@@ -59,9 +67,12 @@ const cardSlideVariants = {
 export const AlphabetWordStudio: React.FC<Props> = ({
   languageMode,
   kidTemplate,
+  animationStyle = 'gentle',
   items,
   onOpenTraceForItem,
 }) => {
+  const interactiveProps = getInteractiveMotionProps(animationStyle);
+  const viewTransition = getViewTransition(animationStyle);
   const [subModule, setSubModule] = useState<'alphabet' | 'word'>('alphabet');
   const [alphaViewMode, setAlphaViewMode] = useState<'grid' | 'card'>(
     kidTemplate === 'tiles' ? 'grid' : 'card'
@@ -181,7 +192,7 @@ export const AlphabetWordStudio: React.FC<Props> = ({
     clearSoundOutTimers();
     setActiveLetterIdx(idx);
     audioService.playWoodTap(idx % 7);
-    audioService.speakText(letter, lang);
+    audioService.speakText(lang === 'ur' ? getUrduLetterSpokenName(letter) : letter, lang);
     const timer = window.setTimeout(() => {
       setActiveLetterIdx(null);
     }, 650);
@@ -203,7 +214,10 @@ export const AlphabetWordStudio: React.FC<Props> = ({
       const t = window.setTimeout(() => {
         setActiveLetterIdx(idx);
         audioService.playWoodTap(idx % 7);
-        audioService.speakText(letter, item.language);
+        audioService.speakText(
+          item.language === 'ur' ? getUrduLetterSpokenName(letter) : letter,
+          item.language
+        );
       }, idx * 620);
       timers.push(t);
     });
@@ -320,14 +334,15 @@ export const AlphabetWordStudio: React.FC<Props> = ({
               initial="enter"
               animate="center"
               exit="exit"
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              transition={viewTransition}
               className="flex flex-col items-center text-center space-y-6"
             >
               <div className="flex flex-col sm:flex-row items-center justify-center gap-6 w-full">
                 {/* Giant Tappable Letter / Word Block */}
                 <motion.button
                   type="button"
-                  whileTap={{ scale: 0.95 }}
+                  whileHover={interactiveProps.whileHover}
+                  whileTap={interactiveProps.whileTap}
                   onClick={() => {
                     audioService.playLearningItem(currentItem);
                     setScenePlayNonce((n) => n + 1);
@@ -356,7 +371,7 @@ export const AlphabetWordStudio: React.FC<Props> = ({
                 </motion.button>
 
                 {/* Giant Tappable Picture */}
-                <div className="w-48 h-48 sm:w-56 sm:h-56 rounded-3xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-4">
+                <div className="lively-float-cue w-48 h-48 sm:w-56 sm:h-56 rounded-3xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-4">
                   <MontessoriIllustration
                     visualKey={currentItem.visualKey}
                     customImageDataUrl={currentItem.customImageDataUrl}
@@ -457,13 +472,17 @@ export const AlphabetWordStudio: React.FC<Props> = ({
           dir={isRtl ? 'rtl' : 'ltr'}
           className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 gap-3"
         >
-          {sectionItems.map((item) => {
+          {sectionItems.map((item, idx) => {
             const isSelected = item.id === currentItem.id;
             return (
               <motion.button
                 key={item.id}
                 type="button"
-                whileTap={{ scale: 0.94 }}
+                initial={animationStyle === 'lively' ? { opacity: 0, scale: 0.94 } : false}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={getCardEnterTransition(animationStyle, idx % 10)}
+                whileHover={interactiveProps.whileHover}
+                whileTap={interactiveProps.whileTap}
                 onClick={() => handleSelectById(item.id, false)}
                 onDoubleClick={() => handleSelectById(item.id, true)}
                 className={`wood-block rounded-2xl px-2 py-3 flex flex-col items-center justify-between gap-1 text-center cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-guide)] ${
@@ -624,10 +643,10 @@ export const AlphabetWordStudio: React.FC<Props> = ({
         {subModule === 'alphabet' && alphaViewMode === 'grid' && !isStorybook ? (
           <motion.div
             key="qaida-grid"
-            initial={{ opacity: 0, y: 8 }}
+            initial={animationStyle === 'calm' ? { opacity: 0 } : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={animationStyle === 'calm' ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={viewTransition}
             className="space-y-6"
           >
             {/* Active Selected Letter Spotlight Strip */}
@@ -724,10 +743,10 @@ export const AlphabetWordStudio: React.FC<Props> = ({
           /* VIEW B: BIG CARD / STORYBOOK OPEN-BOOK STAGE */
           <motion.div
             key="card-focus"
-            initial={{ opacity: 0, y: 8 }}
+            initial={animationStyle === 'calm' ? { opacity: 0 } : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={animationStyle === 'calm' ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={viewTransition}
             className="space-y-6"
           >
             <div
@@ -744,7 +763,7 @@ export const AlphabetWordStudio: React.FC<Props> = ({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  transition={viewTransition}
                   className={`grid grid-cols-1 md:grid-cols-12 gap-8 items-center ${
                     isStorybook ? 'md:divide-x md:divide-[var(--border-subtle)]' : ''
                   }`}
@@ -752,7 +771,7 @@ export const AlphabetWordStudio: React.FC<Props> = ({
                   {/* Storybook Left Page: Framed Big Animated Illustration | Tiles Left: Symbol Block */}
                   {isStorybook ? (
                     <div className="md:col-span-6 flex flex-col items-center justify-center md:pe-6">
-                      <div className="w-52 h-52 sm:w-64 sm:h-64 rounded-3xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-5">
+                      <div className="lively-float-cue w-52 h-52 sm:w-64 sm:h-64 rounded-3xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-5">
                         <MontessoriIllustration
                           visualKey={currentItem.visualKey}
                           customImageDataUrl={currentItem.customImageDataUrl}
@@ -772,7 +791,8 @@ export const AlphabetWordStudio: React.FC<Props> = ({
                     <div className="md:col-span-5 flex flex-col items-center justify-center">
                       <motion.button
                         type="button"
-                        whileTap={{ scale: 0.96 }}
+                        whileHover={interactiveProps.whileHover}
+                        whileTap={interactiveProps.whileTap}
                         onClick={() => {
                           audioService.playLearningItem(currentItem);
                           setScenePlayNonce((n) => n + 1);
@@ -849,7 +869,7 @@ export const AlphabetWordStudio: React.FC<Props> = ({
                         )}
                       </motion.button>
                     ) : (
-                      <div className="w-36 h-36 sm:w-40 sm:h-40 rounded-2xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-3">
+                      <div className="lively-float-cue w-36 h-36 sm:w-40 sm:h-40 rounded-2xl bg-[var(--surface-wood)]/70 border border-[var(--border-subtle)] flex items-center justify-center p-3">
                         <MontessoriIllustration
                           visualKey={currentItem.visualKey}
                           customImageDataUrl={currentItem.customImageDataUrl}
